@@ -60,7 +60,7 @@ export function CorrectedXmlPanel({ state }: { state: CorrectedXmlState }) {
       )}
       {state.xsdValidation.status === "unsupported" && <p className="muted">{state.xsdValidation.reason}</p>}
       {state.xsdValidation.status === "error" && <p className="inline-error">{state.xsdValidation.message}</p>}
-      <p className="muted">Source-preserving DOM patch. Unedited elements are preserved structurally, but output is not byte-identical to the original XML.</p>
+      <p className="muted">Source-preserving DOM patch. Unedited elements are preserved structurally, but output is written as UTF-8 and is not byte-identical to the original XML.</p>
       {result.warnings.length > 0 && (
         <details>
           <summary>{result.warnings.length} export warning{result.warnings.length === 1 ? "" : "s"}</summary>

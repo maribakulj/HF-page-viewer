@@ -25,7 +25,9 @@ The original uploaded XML bytes and parsed source document are never mutated.
 
 ## Source-preserving XML export
 
-Corrected XML is produced by parsing a copy of the original XML and patching only explicitly edited targets. Targets are resolved by XML ID first, then by the parser's stable source path.
+Corrected XML is produced by parsing a copy of the original XML and patching only explicitly edited targets. Targets are resolved by the parser's stable source path first. An XML ID is only a fallback, and only when it is unique: a duplicated ID is reported as `EXPORT.TARGET_NOT_FOUND` instead of patching the first match.
+
+The source is decoded with its own encoding (byte-order mark, then XML declaration, then UTF-8). Bytes that do not match that encoding are refused at load time. The corrected file is always written as UTF-8, and its declaration is updated accordingly.
 
 Current serialization support:
 

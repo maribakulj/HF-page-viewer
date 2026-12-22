@@ -3,6 +3,7 @@ import { DOMParser, XMLSerializer, onErrorStopParsing, type Document as XmlDocum
 import type { BBoxEdit } from "./bboxEdits";
 import type { PageDocumentDTO } from "./types";
 import type { WordTextEdit } from "./wordEdits";
+import { declareUtf8 } from "./xmlEncoding";
 
 export type CorrectedXmlWarning = {
   code:
@@ -51,9 +52,11 @@ function allElements(document: XmlDocument): XmlElement[] {
 
 function resolveById(document: XmlDocument, elementId: string): XmlElement | null {
   if (!elementId || elementId.startsWith("anon:")) return null;
-  return allElements(document).find((element) => (
+  const matches = allElements(document).filter((element) => (
     element.getAttribute("ID") === elementId || element.getAttribute("id") === elementId
-  )) ?? null;
+  ));
+  // A duplicated ID is ambiguous: report the edit as unresolved rather than patch a guess.
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function resolveByPath(document: XmlDocument, path: string | null): XmlElement | null {
@@ -78,8 +81,9 @@ function resolveByPath(document: XmlDocument, path: string | null): XmlElement |
   return current;
 }
 
+/** The path comes from the same source XML and is unique; IDs may be duplicated in faulty files. */
 function resolveTarget(document: XmlDocument, elementId: string, sourcePath: string | null): XmlElement | null {
-  return resolveById(document, elementId) ?? resolveByPath(document, sourcePath);
+  return resolveByPath(document, sourcePath) ?? resolveById(document, elementId);
 }
 
 function firstChild(element: XmlElement, name: string): XmlElement | null {
@@ -158,7 +162,7 @@ export function buildCorrectedXml(args: {
   }
 
   return {
-    xml: new XMLSerializer().serializeToString(parsed),
+    xml: declareUtf8(new XMLSerializer().serializeToString(parsed)),
     applied_word_text_edits: appliedWordTextEdits,
     applied_bbox_edits: appliedBBoxEdits,
     skipped_edits: warnings.length,
