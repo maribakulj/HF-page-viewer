@@ -149,4 +149,16 @@ describe("validation engine", () => {
     expect(ids).toContain("GEOM.OUT_OF_BOUNDS");
     expect(ids).toContain("ORDER.DANGLING_REFERENCE");
   });
+
+  it("accepts non-pixel pages whose proportions match the raster", () => {
+    const flagged = (width: number, height: number | null): boolean => {
+      const document = validDocument();
+      Object.assign(document.pages[0], { measurement_unit: "mm10", height });
+      return validateDocument(document, { image: { url: "", name: "x", width, height: 236 }, imagePageIndex: 0 })
+        .findings.some((item) => item.rule_id === "GEOM.NON_PIXEL_UNIT_UNRESOLVED");
+    };
+    expect(flagged(236, 100)).toBe(false);
+    expect(flagged(300, 100)).toBe(true);
+    expect(flagged(236, null)).toBe(true);
+  });
 });

@@ -22,7 +22,7 @@ The deployed Hugging Face Space is deliberately **static**. The production Space
 
 - local image loading through browser object URLs;
 - automatic ALTO vs PAGE XML detection;
-- ALTO v2/v3/v4 parsing in the browser;
+- ALTO v2/v3/v4 parsing in the browser, including the former BnF namespace and files without a namespace;
 - PAGE XML page-content parsing with `2019-07-15` as the baseline;
 - normalized page model shared by both XML formats;
 - provider-neutral IIIF Image API 2/3 and Presentation API 2/3 normalization in pure TypeScript;

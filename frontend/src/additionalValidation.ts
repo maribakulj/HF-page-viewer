@@ -11,7 +11,7 @@ import type {
   ValidationTarget,
 } from "./validation";
 
-export const EXTENDED_SEMANTIC_VALIDATOR_VERSION = "0.2.0";
+export const EXTENDED_SEMANTIC_VALIDATOR_VERSION = "0.2.1";
 
 type RecordKind = "page" | "region" | "line" | "word" | "glyph" | "metadata" | "processing" | "extension" | "reading_order";
 

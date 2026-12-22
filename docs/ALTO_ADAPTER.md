@@ -14,6 +14,10 @@ whole-document branches.
 This reflects ALTO's compatibility model: breaking changes use a new major namespace while
 backward-compatible changes use a minor schema version.
 
+The browser parser also reads the former BnF namespace `http://bibnum.bnf.fr/ns/alto_prod` and ALTO
+without any namespace as standard ALTO, with an `alto.nonstandard_namespace` notice. No pinned XSD
+applies to them. The Python reference still rejects both.
+
 ## Normalized content
 
 The adapter currently normalizes:

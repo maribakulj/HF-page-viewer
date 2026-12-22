@@ -1,3 +1,4 @@
+import { reconstructedLineText } from "./lineText";
 import type { PageDocumentDTO, RegionDTO, TextAlternativeDTO, WordDTO } from "./types";
 
 export type WordTextEdit = {
@@ -25,10 +26,7 @@ function replaceText(alternatives: TextAlternativeDTO[], value: string): TextAlt
   if (primaryIndex >= 0) {
     return alternatives.map((entry, index) => index === primaryIndex ? { ...entry, text: value } : entry);
   }
-  if (alternatives.length > 0) {
-    return alternatives.map((entry, index) => index === 0 ? { ...entry, text: value } : entry);
-  }
-  return [{ text: value, confidence: null, kind: "primary" }];
+  return [{ text: value, confidence: null, kind: "primary" }, ...alternatives];
 }
 
 function editRegion(region: RegionDTO, edits: Map<string, WordTextEdit>): RegionDTO {
@@ -43,7 +41,8 @@ function editRegion(region: RegionDTO, edits: Map<string, WordTextEdit>): Region
     });
     if (!lineChanged) return line;
     changed = true;
-    return { ...line, words };
+    const textAlternatives = line.separators ? reconstructedLineText(words, line.separators) : line.text_alternatives;
+    return { ...line, words, text_alternatives: textAlternatives };
   });
   const regions = region.regions.map((child) => {
     const edited = editRegion(child, edits);

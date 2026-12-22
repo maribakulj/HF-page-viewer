@@ -1,3 +1,4 @@
+import { MAX_SCALE_DIFFERENCE, relativeScaleDifference } from "./pageModel";
 import type {
   GeometryDTO,
   ImageInfo,
@@ -82,7 +83,7 @@ export type ValidationRule = {
   evaluate: (state: ValidationState) => ValidationFinding[];
 };
 
-export const VALIDATOR_VERSION = "0.1.0";
+export const VALIDATOR_VERSION = "0.1.1";
 
 function nodeKey(kind: Exclude<ElementKind, "page">, sourceRef: SourceRefDTO | null, elementId: string): string {
   return `${kind}:${sourceRef?.path ?? elementId}`;
@@ -517,20 +518,25 @@ const imageDimensionMismatchRule: ValidationRule = {
 const nonPixelUnitRule: ValidationRule = {
   rule_id: "GEOM.NON_PIXEL_UNIT_UNRESOLVED",
   default_severity: "warning",
-  description: "Non-pixel coordinates need trustworthy resolution metadata before raster alignment.",
+  description: "Non-pixel coordinates are scaled from the page size, which must have the proportions of the raster.",
   evaluate: (state) => {
     const image = state.context.image;
     const pageIndex = state.context.imagePageIndex;
     if (!image || pageIndex == null) return [];
     const page = state.document.pages[pageIndex];
     if (!page || page.measurement_unit === "pixel") return [];
+    const { width, height } = page;
+    const sized = Boolean(width && height && width > 0 && height > 0);
+    if (sized && relativeScaleDifference({ width: width!, height: height! }, image) <= MAX_SCALE_DIFFERENCE) return [];
     return [finding(
       "GEOM.NON_PIXEL_UNIT_UNRESOLVED",
       "warning",
-      `Page coordinates use ${page.measurement_unit}; raster alignment cannot be validated as pixels.`,
+      sized
+        ? `Page coordinates use ${page.measurement_unit}, and the page proportions ${width}×${height} differ from the image ${image.width}×${image.height}.`
+        : `Page coordinates use ${page.measurement_unit}, and the page has no usable dimensions to scale them from.`,
       pageTarget(page, pageIndex),
-      { measurement_unit: page.measurement_unit, image: { width: image.width, height: image.height } },
-      "Provide trustworthy resolution metadata before converting non-pixel coordinates.",
+      { measurement_unit: page.measurement_unit, xml_page: { width, height }, image: { width: image.width, height: image.height } },
+      "Encode the page WIDTH and HEIGHT in the declared unit, and check that the XML belongs to this uncropped raster.",
     )];
   },
 };

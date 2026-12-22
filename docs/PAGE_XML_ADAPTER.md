@@ -16,8 +16,8 @@ The production Static Space parses PAGE XML directly in the browser and normaliz
 - `TextRegion/TextLine/Word/Glyph` → shared text hierarchy;
 - `Coords` → polygon;
 - `Baseline` → polyline;
-- `TextEquiv/Unicode` → text alternatives with confidence;
-- `ReadingOrder` groups and `RegionRef[Indexed]` → shared reading-order model;
+- `TextEquiv/Unicode` → text alternatives with confidence. The lowest `index` is the main text; entries without an index come after the indexed ones, in document order;
+- `ReadingOrder` groups and `RegionRef[Indexed]` → shared reading-order model. In ordered groups, references and nested groups are interleaved by `index`;
 - original attributes and source paths → `SourceRef` for inspection and later validation.
 
 Dangling reading-order references and malformed coordinates are surfaced as parser notices rather than silently repaired.

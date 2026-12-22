@@ -1,5 +1,6 @@
 import { DOMParser, onErrorStopParsing, type Element as XmlElement } from "@xmldom/xmldom";
 
+import { orderedTextEquivs, textEquivText } from "./pageTextEquiv";
 import type {
   GeometryDTO,
   GlyphDTO,
@@ -153,18 +154,16 @@ function baseline(element: XmlElement, context: ParseContext): PolylineDTO | nul
 }
 
 function textAlternatives(element: XmlElement, context: ParseContext): TextAlternativeDTO[] {
-  return children(element, "TextEquiv")
-    .map((equiv, position): TextAlternativeDTO | null => {
-      const unicode = text(firstChild(equiv, "Unicode")) ?? text(firstChild(equiv, "PlainText"));
-      if (unicode == null) return null;
-      const explicitIndex = equiv.getAttribute("index");
-      return {
-        text: unicode,
-        confidence: numberAttribute(equiv, "conf", context),
-        kind: position === 0 ? "primary" : `alternative:${explicitIndex ?? position}`,
-      };
+  return orderedTextEquivs(element)
+    .flatMap((equiv) => {
+      const value = textEquivText(equiv);
+      return value == null ? [] : [{ equiv, value }];
     })
-    .filter((value): value is TextAlternativeDTO => value !== null);
+    .map(({ equiv, value }, position) => ({
+      text: value,
+      confidence: numberAttribute(equiv, "conf", context),
+      kind: position === 0 ? "primary" : `alternative:${equiv.getAttribute("index") ?? position}`,
+    }));
 }
 
 function primaryConfidence(alternatives: TextAlternativeDTO[]): number | null {
@@ -234,26 +233,33 @@ function isGroup(element: XmlElement): boolean {
 
 function parseReadingOrderGroup(element: XmlElement, context: ParseContext): ReadingOrderGroupDTO {
   const ordered = localName(element).startsWith("Ordered");
-  const refs = childElements(element)
-    .filter((child) => /^RegionRef(?:Indexed)?$/.test(localName(child)))
-    .map((child, position) => ({
-      target: child.getAttribute("regionRef"),
-      index: Number(child.getAttribute("index") ?? position),
-      child,
-    }))
-    .filter((entry): entry is { target: string; index: number; child: XmlElement } => Boolean(entry.target))
-    .sort((left, right) => (ordered ? left.index - right.index : 0));
+  // References and nested groups share one index sequence; entries without an index keep their position.
+  const entries = childElements(element)
+    .filter((child) => isGroup(child) || /^RegionRef(?:Indexed)?$/.test(localName(child)))
+    .map((child, position) => {
+      const raw = child.getAttribute("index")?.trim();
+      const index = raw ? Number(raw) : position;
+      return { child, index: Number.isFinite(index) ? index : position };
+    });
+  if (ordered) entries.sort((left, right) => left.index - right.index);
 
-  for (const entry of refs) {
-    context.references.push({ relation: "reading_order", target: entry.target, source_ref: sourceRef(entry.child, context) });
+  const sequence: Array<string | ReadingOrderGroupDTO> = [];
+  for (const { child } of entries) {
+    if (isGroup(child)) {
+      sequence.push(parseReadingOrderGroup(child, context));
+      continue;
+    }
+    const target = child.getAttribute("regionRef");
+    if (!target) continue;
+    sequence.push(target);
+    context.references.push({ relation: "reading_order", target, source_ref: sourceRef(child, context) });
   }
-
-  const groups = childElements(element).filter(isGroup).map((child) => parseReadingOrderGroup(child, context));
   return {
     element_id: element.getAttribute("id"),
     ordered,
-    refs: refs.map((entry) => entry.target),
-    groups,
+    refs: sequence.filter((entry): entry is string => typeof entry === "string"),
+    groups: sequence.filter((entry): entry is ReadingOrderGroupDTO => typeof entry !== "string"),
+    sequence,
     source_ref: sourceRef(element, context),
   };
 }

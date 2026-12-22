@@ -59,6 +59,8 @@ export type TextLineDTO = {
   baseline: PolylineDTO | null;
   text_alternatives: TextAlternativeDTO[];
   words: WordDTO[];
+  /** ALTO only: text encoded between words, kept so that word edits can rebuild the line text. */
+  separators?: string[];
   source_ref: SourceRefDTO | null;
 };
 
@@ -77,6 +79,8 @@ export type ReadingOrderGroupDTO = {
   ordered: boolean;
   refs: string[];
   groups: ReadingOrderGroupDTO[];
+  /** References and groups interleaved in reading order, which `refs` and `groups` alone cannot express. */
+  sequence?: Array<string | ReadingOrderGroupDTO>;
   source_ref: SourceRefDTO | null;
 };
 

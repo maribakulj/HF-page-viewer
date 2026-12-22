@@ -95,13 +95,18 @@ describe("page model", () => {
     expect(assessAlignment(makePage(), image(2000, 2500)).kind).toBe("warning");
   });
 
-  it("blocks non-pixel coordinate systems until conversion metadata exists", () => {
-    const status = assessAlignment(makePage("mm10"), image(1000, 1500));
-    expect(status.canRender).toBe(false);
-    expect(status.kind).toBe("blocked");
+  it("scales physical and undeclared units from the page size", () => {
+    const a4 = { ...makePage("mm10"), width: 2100, height: 2970 };
+    expect(assessAlignment(a4, image(2480, 3508))).toMatchObject({ kind: "scaled", canRender: true, message: expect.stringContaining("about 300 dpi") });
+    expect(assessAlignment({ ...a4, measurement_unit: "inch1200", width: 9921, height: 14031 }, image(2480, 3508)).message).toContain("about 300 dpi");
+    expect(assessAlignment(makePage("unknown"), image(2000, 3000)).message).toContain("undeclared unit");
+    expect(assessAlignment(a4, image(3508, 2480)).kind).toBe("warning");
+    expect(assessAlignment({ ...a4, height: null }, image(2480, 3508)).canRender).toBe(false);
   });
 
   it("flattens reading-order group references", () => {
     expect(flattenReadingOrderRefs(makePage().reading_order)).toEqual(["r1", "l1"]);
+    const nested = { element_id: "g", ordered: true, refs: ["b", "c"], groups: [], source_ref: null };
+    expect(flattenReadingOrderRefs({ element_id: "ro", ordered: true, refs: ["a", "d"], groups: [nested], sequence: ["a", nested, "d"], source_ref: null })).toEqual(["a", "b", "c", "d"]);
   });
 });

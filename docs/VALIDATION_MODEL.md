@@ -215,7 +215,7 @@ The validator distinguishes:
 
 1. invalid source coordinates;
 2. valid source coordinates in a non-pixel measurement unit;
-3. valid coordinates that cannot yet be mapped to pixels because physical scale/DPI is absent;
+3. valid coordinates that cannot be mapped to pixels, because the page has no usable dimensions or its proportions differ from the raster (`GEOM.NON_PIXEL_UNIT_UNRESOLVED`);
 4. valid coordinates mapped to image pixels;
 5. mapped coordinates inconsistent with image dimensions.
 

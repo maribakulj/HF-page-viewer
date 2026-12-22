@@ -57,17 +57,32 @@ export function countPageElements(page: PageDTO): PageCounts {
   return counts;
 }
 
-export function assessAlignment(page: PageDTO | null, image: ImageInfo | null): AlignmentStatus {
-  if (!page || !image) return { kind: "blocked", canRender: false, message: "Load an image and OCR/layout XML page." };
-  if (page.measurement_unit !== "pixel") return { kind: "blocked", canRender: false, message: `XML uses ${page.measurement_unit} coordinates; pixel conversion requires trustworthy resolution metadata.` };
-  if (!page.width || !page.height || page.width <= 0 || page.height <= 0) return { kind: "blocked", canRender: false, message: "XML page dimensions are missing or invalid." };
-  if (page.width === image.width && page.height === image.height) return { kind: "ready", canRender: true, message: "Image and XML dimensions match." };
+/** Beyond this gap between horizontal and vertical scales, the image and the page have different shapes. */
+export const MAX_SCALE_DIFFERENCE = 0.005;
 
+export function relativeScaleDifference(page: { width: number; height: number }, image: { width: number; height: number }): number {
   const scaleX = image.width / page.width;
   const scaleY = image.height / page.height;
-  const relativeScaleDifference = Math.abs(scaleX - scaleY) / Math.max(scaleX, scaleY);
-  if (relativeScaleDifference <= 0.005) return { kind: "scaled", canRender: true, message: `Coordinate scaling active: XML ${page.width}×${page.height} → image ${image.width}×${image.height}.` };
-  return { kind: "warning", canRender: true, message: `Aspect ratio mismatch: XML ${page.width}×${page.height}, image ${image.width}×${image.height}. Overlay alignment may be unreliable.` };
+  return Math.abs(scaleX - scaleY) / Math.max(scaleX, scaleY);
+}
+
+const UNITS_PER_INCH: Partial<Record<PageDTO["measurement_unit"], number>> = { mm10: 254, inch1200: 1200 };
+
+function impliedResolution(page: PageDTO, image: ImageInfo): string {
+  const unitsPerInch = UNITS_PER_INCH[page.measurement_unit];
+  return unitsPerInch && page.width ? ` (about ${Math.round(image.width * unitsPerInch / page.width)} dpi)` : "";
+}
+
+export function assessAlignment(page: PageDTO | null, image: ImageInfo | null): AlignmentStatus {
+  if (!page || !image) return { kind: "blocked", canRender: false, message: "Load an image and OCR/layout XML page." };
+  if (!page.width || !page.height || page.width <= 0 || page.height <= 0) return { kind: "blocked", canRender: false, message: "XML page dimensions are missing or invalid." };
+  const { width, height, measurement_unit: unit } = page;
+  if (width === image.width && height === image.height) return { kind: "ready", canRender: true, message: "Image and XML dimensions match." };
+
+  // The page and the scan are the same rectangle, so its size gives the scale whatever the unit.
+  const unitLabel = unit === "pixel" ? "" : unit === "unknown" ? " (undeclared unit)" : ` ${unit}`;
+  if (relativeScaleDifference({ width, height }, image) <= MAX_SCALE_DIFFERENCE) return { kind: "scaled", canRender: true, message: `Coordinate scaling active: XML ${width}×${height}${unitLabel} → image ${image.width}×${image.height}${impliedResolution(page, image)}.` };
+  return { kind: "warning", canRender: true, message: `Aspect ratio mismatch: XML ${width}×${height}${unitLabel}, image ${image.width}×${image.height}. Overlay alignment may be unreliable.` };
 }
 
 export function geometryCenter(geometry: GeometryDTO | null): { x: number; y: number } | null {
@@ -80,7 +95,8 @@ export function geometryCenter(geometry: GeometryDTO | null): { x: number; y: nu
 
 export function flattenReadingOrderRefs(group: ReadingOrderGroupDTO | null): string[] {
   if (!group) return [];
-  return [...group.refs, ...group.groups.flatMap(flattenReadingOrderRefs)];
+  const sequence = group.sequence ?? [...group.refs, ...group.groups];
+  return sequence.flatMap((entry) => typeof entry === "string" ? [entry] : flattenReadingOrderRefs(entry));
 }
 
 export function formatGeometry(geometry: GeometryDTO | null): string {

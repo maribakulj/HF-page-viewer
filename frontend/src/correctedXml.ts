@@ -1,5 +1,6 @@
 import { DOMParser, XMLSerializer, onErrorStopParsing, type Document as XmlDocument, type Element as XmlElement } from "@xmldom/xmldom";
 
+import { primaryTextNode } from "./pageTextEquiv";
 import type { BBoxEdit } from "./bboxEdits";
 import type { PageDocumentDTO } from "./types";
 import type { WordTextEdit } from "./wordEdits";
@@ -86,10 +87,6 @@ function resolveTarget(document: XmlDocument, elementId: string, sourcePath: str
   return resolveByPath(document, sourcePath) ?? resolveById(document, elementId);
 }
 
-function firstChild(element: XmlElement, name: string): XmlElement | null {
-  return childElements(element).find((child) => localName(child) === name) ?? null;
-}
-
 function patchAltoWordText(target: XmlElement, edit: WordTextEdit): CorrectedXmlWarning | null {
   if (localName(target) !== "String") {
     return { code: "EXPORT.TARGET_KIND_MISMATCH", message: `Expected ALTO String for ${edit.target_key}, found ${localName(target)}.`, target_key: edit.target_key };
@@ -102,8 +99,7 @@ function patchPageWordText(target: XmlElement, edit: WordTextEdit): CorrectedXml
   if (localName(target) !== "Word") {
     return { code: "EXPORT.TARGET_KIND_MISMATCH", message: `Expected PAGE Word for ${edit.target_key}, found ${localName(target)}.`, target_key: edit.target_key };
   }
-  const textEquiv = firstChild(target, "TextEquiv");
-  const textNode = textEquiv ? firstChild(textEquiv, "Unicode") ?? firstChild(textEquiv, "PlainText") : null;
+  const textNode = primaryTextNode(target);
   if (!textNode) {
     return { code: "EXPORT.PAGE_TEXT_TARGET_MISSING", message: `PAGE Word ${edit.element_id} has no existing primary TextEquiv/Unicode or PlainText node to patch safely.`, target_key: edit.target_key };
   }

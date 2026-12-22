@@ -10,7 +10,7 @@ Switching background keeps the current zoom and position. The mini-map is availa
 
 ## Without an image
 
-An XML file opens on a blank sheet when no image is loaded. The sheet uses the XML's own units, so `mm10`, `inch1200` and undeclared units need no pixel conversion. If the page dimensions are missing or invalid, the sheet is sized from the geometry. When an image is loaded but cannot be aligned with the XML, only **Blank** can display the page.
+An XML file opens on a blank sheet when no image is loaded. The sheet uses the XML's own units, so `mm10`, `inch1200` and undeclared units need no pixel conversion. If the page dimensions are missing or invalid, the sheet is sized from the geometry. When an image is loaded but the XML page has no usable dimensions, only **Blank** can display the page.
 
 The sheet exists only in the viewer: it is never passed to validation or to the QC report as an image.
 

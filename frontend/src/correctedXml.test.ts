@@ -134,4 +134,15 @@ describe("buildCorrectedXml", () => {
       expect(result.xml).not.toContain("corrigé");
     });
   });
+
+  it("patches the PAGE reading with the lowest index, which is the one displayed", () => {
+    const xml = `<PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"><Page imageWidth="10" imageHeight="10"><TextRegion id="r"><TextLine id="l"><Word id="w1"><TextEquiv index="1"><Unicode>second</Unicode></TextEquiv><TextEquiv index="0"><Unicode>first</Unicode></TextEquiv></Word></TextLine></TextRegion></Page></PcGts>`;
+    const result = buildCorrectedXml({
+      sourceXml: xml,
+      document: pageDocument,
+      wordTextEdits: [{ kind: "word_text", target_key: "word:w1", page_index: 0, element_id: "w1", source_path: "/PcGts/Page/TextRegion/TextLine/Word", before: "first", after: "fixed" }],
+      bboxEdits: [],
+    });
+    expect(result.xml).toContain('<TextEquiv index="1"><Unicode>second</Unicode></TextEquiv><TextEquiv index="0"><Unicode>fixed</Unicode></TextEquiv>');
+  });
 });
