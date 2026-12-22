@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "frontend/**"
+      - "scripts/fetch-schemas.mjs"
       - ".github/workflows/inspection-interaction.yml"
   workflow_dispatch:
 
@@ -20,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Bundle pinned XML schemas
+        run: node scripts/fetch-schemas.mjs
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install --legacy-peer-deps --no-audit --no-fund

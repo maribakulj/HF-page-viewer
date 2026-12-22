@@ -312,6 +312,7 @@ try {
     await page.getByRole("button", { name: /OCR\.WORD_OVERLAP 1$/ }).waitFor();
     await page.getByRole("button", { name: /OCR\.LOW_CONFIDENCE 2$/ }).click();
     await page.locator('.marks-canvas[data-marks="2"]').waitFor();
+    await settle();
     const [r, , b, alpha] = await markAt(500, 385);
     assert.ok(alpha > 0 && b > r, "Information marks are blue");
     assert.equal((await markAt(600, 1200))[3], 0);
@@ -323,7 +324,8 @@ try {
     await page.getByRole("group", { name: "Severities shown" }).getByRole("button", { name: /info/ }).click();
     assert.equal(await page.getByRole("button", { name: /OCR\.LOW_CONFIDENCE/ }).count(), 0);
     await page.getByRole("button", { name: "Overview", exact: true }).click();
-    assert.equal(await page.locator(".marks-canvas").count(), 0, "Marks leave with their panel");
+    // Marks leave with their panel.
+    await page.locator(".marks-canvas").waitFor({ state: "detached" });
   });
   await scenario("a schema error leads to its element", async () => {
     const strict = xml.replace("ns-v3#\">", "ns-v4#\" SCHEMAVERSION=\"4.4\">").replace('ID="w3" CONTENT="Gamma"', 'ID="w3"').replace('ID="p1"', 'ID="p1" PHYSICAL_IMG_NR="1"');
@@ -355,7 +357,7 @@ try {
     assert.notDeepEqual(await settle(), before, "An element absent from the loaded XML is still shown");
     await page.getByRole("button", { name: "Remove comparison" }).click();
     await page.getByText("Load an XML file, then a second reading").waitFor();
-    assert.equal(await page.locator(".marks-canvas").count(), 0);
+    await page.locator(".marks-canvas").waitFor({ state: "detached" });
   });
   assert.deepEqual(errors, [], "No uncaught browser exceptions");
   await writeFile(resolve(output, "results.json"), JSON.stringify(results, null, 2));
