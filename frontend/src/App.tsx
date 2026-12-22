@@ -4,6 +4,9 @@ import { applyAdditionalValidation } from "./additionalValidation";
 import { parseDocumentFile } from "./api";
 import { applyBBoxEdits, createBBoxEdit } from "./bboxEdits";
 import type { BBoxEdit } from "./bboxEdits";
+import { createBlankSheet } from "./blankSheet";
+import type { PageBackground } from "./blankSheet";
+import { BackgroundControl } from "./components/BackgroundControl";
 import { BBoxEditPanel } from "./components/BBoxEditPanel";
 import { CorrectedXmlPanel } from "./components/CorrectedXmlPanel";
 import { FileDrop } from "./components/FileDrop";
@@ -54,6 +57,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const [layers, setLayers] = useState<LayerState>(defaultLayers);
+  const [pageBackground, setPageBackground] = useState<PageBackground>("scan");
   const [preferredImageSource, setPreferredImageSource] = useState<"local" | "iiif">("local");
   const { image, error: imageError } = useLocalImage(imageFile);
   const xmlFingerprint = useFileFingerprint(xmlFile);
@@ -114,6 +118,12 @@ export default function App() {
   const counts = useMemo(() => (page ? countPageElements(page) : null), [page]);
   const selected = useMemo(() => nodes.find((node) => node.key === selectedKey) ?? null, [nodes, selectedKey]);
   const alignment = useMemo(() => assessAlignment(page, activeImage), [activeImage, page]);
+  // The sheet replaces the viewer image only when there is none, or when it cannot be aligned.
+  // Otherwise it is painted over the open image, so switching background keeps zoom and position.
+  const needsSheet = !activeImage || (pageBackground === "blank" && !alignment.canRender);
+  const sheet = useMemo(() => needsSheet ? createBlankSheet(page, nodes) : null, [needsSheet, nodes, page]);
+  const viewerSource = sheet ?? (activeImage ? { image: activeImage, page, alignment } : null);
+  const viewerBackground: PageBackground = sheet ? "blank" : pageBackground;
   const searchMatches = useMemo(() => workingDocument ? searchDocumentWords(workingDocument, searchQuery) : [], [workingDocument, searchQuery]);
   const normalizedSearchIndex = wrapSearchIndex(activeSearchIndex, searchMatches.length);
   const activeSearchMatch = searchMatches[normalizedSearchIndex] ?? null;
@@ -226,6 +236,7 @@ export default function App() {
           {parseError && <p className="inline-error">{parseError}</p>}
           {imageError && <p className="inline-error">{imageError}</p>}
           {workingDocument && workingDocument.pages.length > 1 && <label className="field-label">XML page<select value={pageIndex} onChange={(event) => setPageIndex(Number(event.target.value))}>{workingDocument.pages.map((candidate, index) => <option key={candidate.source_ref?.path ?? candidate.element_id} value={index}>{index + 1} · {candidate.element_id}</option>)}</select></label>}
+          {page && <BackgroundControl background={viewerBackground} imageAvailable={Boolean(activeImage)} onChange={setPageBackground} />}
           <WordSearch query={searchQuery} disabled={!workingDocument} matchCount={searchMatches.length} activeIndex={normalizedSearchIndex} activePageIndex={activeSearchMatch?.pageIndex ?? null} onQueryChange={setSearchQuery} onPrevious={() => moveSearch(-1)} onNext={() => moveSearch(1)} />
           <WordTextEditPanel selected={selected} editCount={wordEdits.length} onCommit={commitWordEdit} onUndo={() => setWordEdits((current) => current.slice(0, -1))} onReset={() => setWordEdits([])} />
           <BBoxEditPanel selected={selected} editCount={bboxEdits.length} onCommit={commitBBoxEdit} onUndo={() => setBBoxEdits((current) => current.slice(0, -1))} onReset={() => setBBoxEdits([])} />
@@ -235,7 +246,7 @@ export default function App() {
           <div className="source-summary"><span>{activeImage ? `${activeImage.width} × ${activeImage.height}px · ${iiifActive ? "IIIF" : "local"}` : "No viewer image"}</span><span>{page ? `${page.width ?? "?"} × ${page.height ?? "?"} ${page.measurement_unit}` : "No XML page"}</span></div>
         </aside>
         <section className="viewer-column">
-          {activeImage ? <><div className={`alignment-strip alignment-${alignment.kind}`}>{alignment.message}</div><PageViewer image={activeImage} page={page} nodes={nodes} layers={layers} selectedKey={selectedKey} highlightedKeys={searchHighlightKeys} searchActiveKey={activeSearchKey} focusKey={focusKey} alignment={alignment} onSelect={setSelectedKey} /></> : <div className="viewer-empty"><div><p className="eyebrow">Browser-side workflow</p><h2>Load a page image or IIIF source</h2><p>Local files stay in your browser. Public IIIF resources are fetched directly from their provider without an application proxy.</p></div></div>}
+          {viewerSource ? <><div className={`alignment-strip alignment-${viewerSource.alignment.kind}`}>{viewerSource.alignment.message}</div><PageViewer image={viewerSource.image} page={viewerSource.page} background={viewerBackground} nodes={nodes} layers={layers} selectedKey={selectedKey} highlightedKeys={searchHighlightKeys} searchActiveKey={activeSearchKey} focusKey={focusKey} alignment={viewerSource.alignment} onSelect={setSelectedKey} /></> : <div className="viewer-empty"><div><p className="eyebrow">Browser-side workflow</p><h2>Load a page image, an IIIF source or an XML file</h2><p>An ALTO or PAGE XML file opens on a blank sheet, even without its image. Local files stay in your browser. Public IIIF resources are fetched directly from their provider without an application proxy.</p></div></div>}
         </section>
         <Inspector document={workingDocument} page={page} image={activeImage} counts={counts} selected={selected} selectedKey={selectedKey} alignment={alignment} validationReport={validationReport} xsdValidation={xsdValidation} onSelect={selectAndFocus} onValidationSelect={selectValidationFinding} />
       </section>

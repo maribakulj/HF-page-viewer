@@ -33,6 +33,7 @@ The deployed Hugging Face Space is deliberately **static**. The production Space
 - explicit IIIF TileSource/open and terminal tile-load diagnostics kept separate from metadata-fetch errors;
 - deterministic XML↔IIIF Canvas/image dimension findings while preserving local-raster validation separately;
 - OpenSeadragon pan/zoom;
+- scan, faded or blank page background; the blank sheet draws the OCR text in its boxes, coloured by confidence, and works without any image (see [`docs/BLANK_SHEET.md`](docs/BLANK_SHEET.md));
 - synchronized overlays for regions, lines, words, glyphs, baselines and reading order;
 - adaptive SVG rendering with Fit-relative level-of-detail, viewport culling, 12% overscan and a 6,000-shape final safety budget for dense pages;
 - search/selection geometry is force-preserved across LOD, culling and layer visibility;

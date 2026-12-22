@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -179,6 +179,64 @@ try {
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("button", { name: "Toggle overlap inspection mode" }).getAttribute("aria-pressed"), "false");
     assert.equal((await label(".is-inspect-target")).length, 0);
+  });
+  const upload = (index, name, mimeType, content) => page.locator('input[type="file"]').nth(index).setInputFiles({ name, mimeType, buffer: Buffer.from(content, "latin1") });
+  const relativeZoom = () => page.locator(".page-overlay").getAttribute("data-render-relative-zoom").then(Number);
+  const sheetPixel = async (x, y) => {
+    const p = await point(x, y);
+    return page.locator(".sheet-canvas").evaluate((canvas, p) => {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = canvas.width / rect.width;
+      return [...canvas.getContext("2d").getImageData((p.x - rect.left) * ratio, (p.y - rect.top) * ratio, 1, 1).data];
+    }, p);
+  };
+  const waitForSheet = () => page.waitForFunction(() => Number(document.querySelector(".page-overlay")?.getAttribute("data-render-relative-zoom")) > 0 && document.querySelector(".sheet-canvas"));
+  const background = (name) => page.getByRole("button", { name, exact: true });
+
+  await scenario("XML opens on a blank sheet without any image", async () => {
+    await page.goto(url);
+    await upload(1, "alone.xml", "application/xml", xml);
+    await waitForSheet();
+    assert.equal(await page.locator(".viewer-frame").getAttribute("data-viewer-source-kind"), "sheet");
+    assert.equal(await background("Scan").isDisabled(), true);
+    assert.deepEqual(await sheetPixel(600, 1200), [255, 255, 255, 255]);
+    assert.notDeepEqual(await sheetPixel(185, 352), [255, 255, 255, 255], "Word boxes are visible at overview zoom");
+    await page.getByRole("button", { name: "Toggle overlap inspection mode" }).click();
+    await click(450, 370); await expectTarget("word w2", true);
+  });
+  await scenario("switching background keeps zoom and hides or dims the scan", async () => {
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await page.waitForFunction(() => Number(document.querySelector(".page-overlay").getAttribute("data-render-relative-zoom")) > 1.39);
+    const before = await relativeZoom();
+    await background("Blank").click();
+    assert.equal(await page.locator(".viewer-frame").getAttribute("data-viewer-source-kind"), "raster");
+    assert.equal((await sheetPixel(600, 600))[3], 255);
+    await background("Faded").click();
+    const veil = (await sheetPixel(600, 600))[3];
+    assert.ok(veil > 0 && veil < 255);
+    assert.equal(await relativeZoom(), before);
+    await background("Scan").click();
+    assert.equal(await page.locator(".sheet-canvas").count(), 0);
+  });
+  await scenario("blank sheet shows non-pixel XML that cannot be aligned with the scan", async () => {
+    await upload(1, "mm10.xml", "application/xml", xml.replace(">pixel<", ">mm10<"));
+    await page.locator(".alignment-blocked").first().waitFor();
+    assert.equal(await page.locator(".page-overlay").count(), 0);
+    await background("Blank").click();
+    await waitForSheet();
+    assert.equal(await page.locator(".viewer-frame").getAttribute("data-viewer-source-kind"), "sheet");
+  });
+  await scenario("corrected export keeps accents and edits the selected duplicate ID", async () => {
+    const source = xml.replace("<?xml version=\"1.0\"?>", "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>").replace("Alpha", "\u00e9t\u00e9").replace('ID="w2"', 'ID="w1"');
+    await upload(1, "latin1.xml", "application/xml", source);
+    await page.locator('.overlay-line[aria-label*="\u00e9t\u00e9"]').waitFor({ state: "attached" });
+    await click(450, 370); await expectTarget("word w1 \u00b7 Beta", true);
+    await page.getByLabel("Edit selected word").getByRole("textbox").fill("B\u00eata");
+    await page.getByRole("button", { name: "Apply text edit" }).click();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download XML" }).click()]);
+    const exported = await readFile(await download.path(), "utf8");
+    assert.match(exported, /encoding="UTF-8"/);
+    assert.deepEqual(exported.match(/CONTENT="[^"]*"/g), ['CONTENT="\u00e9t\u00e9"', 'CONTENT="B\u00eata"', 'CONTENT="Gamma"']);
   });
   assert.deepEqual(errors, [], "No uncaught browser exceptions");
   await writeFile(resolve(output, "results.json"), JSON.stringify(results, null, 2));

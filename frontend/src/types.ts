@@ -155,7 +155,8 @@ export type ImageInfo = {
   name: string;
   width: number;
   height: number;
-  source_kind?: "local" | "iiif";
+  /** "sheet" is a viewer-only stand-in for a missing raster; it never reaches reports. */
+  source_kind?: "local" | "iiif" | "sheet";
   tile_source_url?: string | null;
 };
 

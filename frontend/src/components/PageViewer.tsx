@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import OpenSeadragon from "openseadragon";
 
+import { drawSheet, sheetItems } from "../blankSheet";
+import type { PageBackground } from "../blankSheet";
 import { flattenReadingOrderRefs, geometryCenter } from "../pageModel";
 import type { AlignmentStatus } from "../pageModel";
 import {
@@ -14,6 +16,7 @@ import type { RenderLod, RenderWindow } from "../renderPolicy";
 import type { ImageInfo, LayerState, OverlayNode, PageDTO } from "../types";
 import { useOverlayInspection } from "../useOverlayInspection";
 import "../inspection.css";
+import "../blankSheet.css";
 import { focusImageRectForNode } from "../viewerFocus";
 import {
   viewerOpenFailureCode,
@@ -169,6 +172,7 @@ export function PageViewer({
   searchActiveKey = null,
   focusKey,
   alignment,
+  background = "scan",
   interactiveBudget = INTERACTIVE_SVG_BUDGET,
   renderPolicy = "adaptive",
   onViewerOpen,
@@ -183,6 +187,7 @@ export function PageViewer({
   searchActiveKey?: string | null;
   focusKey: string | null;
   alignment: AlignmentStatus;
+  background?: PageBackground;
   interactiveBudget?: number;
   renderPolicy?: "adaptive" | "all";
   onViewerOpen?: () => void;
@@ -190,6 +195,8 @@ export function PageViewer({
 }) {
   const osdElementRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<SVGSVGElement | null>(null);
+  const sheetCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawSheetRef = useRef<(viewer: OpenSeadragon.Viewer) => void>(() => undefined);
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
   const syncOverlayRef = useRef<() => void>(() => undefined);
   const focusTargetRef = useRef<() => void>(() => undefined);
@@ -213,7 +220,7 @@ export function PageViewer({
       element,
       tileSources: viewerTileSource(image),
       showNavigationControl: false,
-      showNavigator: true,
+      showNavigator: viewerSourceKind(image) !== "sheet",
       animationTime: 0.35,
       blendTime: 0.05,
       maxZoomPixelRatio: 8,
@@ -235,6 +242,7 @@ export function PageViewer({
       overlay.style.top = `${topLeft.y}px`;
       overlay.style.width = `${bottomRight.x - topLeft.x}px`;
       overlay.style.height = `${bottomRight.y - topLeft.y}px`;
+      drawSheetRef.current(viewer);
     };
     syncOverlayRef.current = syncOverlay;
 
@@ -322,7 +330,7 @@ export function PageViewer({
       viewerRef.current = null;
       viewer.destroy();
     };
-  }, [image.height, image.tile_source_url, image.url, image.width]);
+  }, [image.height, image.source_kind, image.tile_source_url, image.url, image.width]);
 
   useEffect(() => {
     if (!page || !alignment.canRender) return;
@@ -439,11 +447,52 @@ export function PageViewer({
 
   const hasWords = useMemo(() => nodes.some((node) => node.kind === "word"), [nodes]);
   const hasGlyphs = useMemo(() => nodes.some((node) => node.kind === "glyph"), [nodes]);
-  const wordsDeferred = renderPolicy === "adaptive" && layers.words && hasWords && renderView.lod === "overview";
+  const wordsDeferred = background === "scan" && renderPolicy === "adaptive" && layers.words && hasWords && renderView.lod === "overview";
   const glyphsDeferred = renderPolicy === "adaptive" && layers.glyphs && hasGlyphs && renderView.lod !== "glyphs";
 
   const viewWidth = page?.width && page.width > 0 ? page.width : image.width;
   const viewHeight = page?.height && page.height > 0 ? page.height : image.height;
+  const paperItems = useMemo(
+    () => background === "scan" ? [] : sheetItems(nodes, layers),
+    [background, layers, nodes],
+  );
+  const textWidths = useMemo(() => new Map<string, number>(), []);
+  useEffect(() => {
+    drawSheetRef.current = (viewer) => {
+      const canvas = sheetCanvasRef.current;
+      const context = canvas?.getContext("2d");
+      const item = viewer.world.getItemAt(0);
+      if (!canvas || !context || !item || background === "scan") return;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const pixelRatio = window.devicePixelRatio || 1;
+      const deviceWidth = Math.round(width * pixelRatio);
+      const deviceHeight = Math.round(height * pixelRatio);
+      if (canvas.width !== deviceWidth) canvas.width = deviceWidth;
+      if (canvas.height !== deviceHeight) canvas.height = deviceHeight;
+      const topLeft = item.imageToViewerElementCoordinates(new OpenSeadragon.Point(0, 0));
+      const bottomRight = item.imageToViewerElementCoordinates(new OpenSeadragon.Point(image.width, image.height));
+      drawSheet({
+        context,
+        viewportWidth: width,
+        viewportHeight: height,
+        pixelRatio,
+        background,
+        items: paperItems,
+        transform: {
+          left: topLeft.x,
+          top: topLeft.y,
+          scaleX: (bottomRight.x - topLeft.x) / viewWidth,
+          scaleY: (bottomRight.y - topLeft.y) / viewHeight,
+        },
+        pageWidth: viewWidth,
+        pageHeight: viewHeight,
+        textWidths,
+      });
+    };
+    if (viewerRef.current) drawSheetRef.current(viewerRef.current);
+  }, [alignment.canRender, background, image.height, image.width, paperItems, textWidths, viewHeight, viewWidth]);
+
   const inspection = useOverlayInspection({
     viewerRef,
     overlayRef,
@@ -467,8 +516,12 @@ export function PageViewer({
       className={`viewer-frame${inspectMode ? " is-inspecting" : ""}`}
       aria-label="Page image and OCR layout viewer"
       data-viewer-source-kind={viewerSourceKind(image)}
+      data-page-background={background}
     >
       <div ref={osdElementRef} className="osd-canvas" />
+      {page && alignment.canRender && background !== "scan" && (
+        <canvas ref={sheetCanvasRef} className="sheet-canvas" data-sheet-items={paperItems.length} aria-hidden="true" />
+      )}
       {page && alignment.canRender && (
         <svg
           ref={overlayRef}
