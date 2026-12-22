@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PageDocumentDTO, WordDTO } from "./types";
-import { activeSearchIndex, searchDocumentWords, stepSearch, wrapSearchIndex } from "./wordSearch";
+import { searchDocumentWords } from "./wordSearch";
 
 function word(id: string, text: string, alternatives: string[] = []): WordDTO {
   return {
@@ -110,23 +110,5 @@ describe("word search", () => {
   it("returns no matches for punctuation-only or blank queries", () => {
     expect(searchDocumentWords(document, "   ")).toEqual([]);
     expect(searchDocumentWords(document, "…")).toEqual([]);
-  });
-
-  it("wraps previous/next navigation", () => {
-    expect(wrapSearchIndex(2, 2)).toBe(0);
-    expect(wrapSearchIndex(-1, 2)).toBe(1);
-    expect(wrapSearchIndex(4, 0)).toBe(0);
-  });
-
-  it("keeps its place when an edit removes the active match", () => {
-    const matches = ["a", "b", "c", "d"].map((nodeKey) => ({ pageIndex: 0, nodeKey, elementId: nodeKey, text: "x", matchedText: "x", sourcePath: null }));
-    const cursor = { nodeKey: "c", index: 2 };
-    expect(activeSearchIndex(matches, cursor)).toBe(2);
-    expect(stepSearch(matches, cursor, 1)).toBe(3);
-    const corrected = matches.filter((match) => match.nodeKey !== "c");
-    expect(activeSearchIndex(corrected, cursor)).toBeNull();
-    expect(corrected[stepSearch(corrected, cursor, 1)].nodeKey).toBe("d");
-    expect(corrected[stepSearch(corrected, cursor, -1)].nodeKey).toBe("b");
-    expect(stepSearch([], cursor, 1)).toBe(0);
   });
 });

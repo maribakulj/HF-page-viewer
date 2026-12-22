@@ -1,3 +1,5 @@
+import { OCR_RULE_IDS, ocrValidationFindings } from "./ocrValidation";
+import { summarizeFindings } from "./validation";
 import type {
   PageDocumentDTO,
   ReadingOrderGroupDTO,
@@ -7,11 +9,10 @@ import type {
 import type {
   ValidationFinding,
   ValidationReport,
-  ValidationSummary,
   ValidationTarget,
 } from "./validation";
 
-export const EXTENDED_SEMANTIC_VALIDATOR_VERSION = "0.2.1";
+export const EXTENDED_SEMANTIC_VALIDATOR_VERSION = "0.3.0";
 
 type RecordKind = "page" | "region" | "line" | "word" | "glyph" | "metadata" | "processing" | "extension" | "reading_order";
 
@@ -317,17 +318,8 @@ export const ADDITIONAL_RULE_IDS = [
   "META.MISSING_OCR_PROCESSING",
   "META.UNKNOWN_SOFTWARE_VERSION",
   "META.TIMESTAMP_INCONSISTENT",
+  ...OCR_RULE_IDS,
 ] as const;
-
-function summarize(findings: ValidationFinding[]): ValidationSummary {
-  const summary: ValidationSummary = { errors: 0, warnings: 0, info: 0, total: findings.length };
-  for (const item of findings) {
-    if (item.severity === "error") summary.errors += 1;
-    else if (item.severity === "warning") summary.warnings += 1;
-    else summary.info += 1;
-  }
-  return summary;
-}
 
 export function additionalValidationFindings(document: PageDocumentDTO): ValidationFinding[] {
   const records = collectRecords(document);
@@ -339,6 +331,7 @@ export function additionalValidationFindings(document: PageDocumentDTO): Validat
     ...missingOcrProcessing(document),
     ...unknownSoftwareVersion(document),
     ...timestampInconsistency(document),
+    ...ocrValidationFindings(document),
   ];
 }
 
@@ -347,7 +340,7 @@ export function applyAdditionalValidation(base: ValidationReport, document: Page
   return {
     ...base,
     validator_version: EXTENDED_SEMANTIC_VALIDATOR_VERSION,
-    summary: summarize(findings),
+    summary: summarizeFindings(findings),
     findings,
   };
 }

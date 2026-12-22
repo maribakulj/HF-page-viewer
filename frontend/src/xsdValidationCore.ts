@@ -2,6 +2,7 @@ import {
   ParseOption,
   XmlBufferInputProvider,
   XmlDocument,
+  XmlElement,
   XmlLibError,
   XmlValidateError,
   XsdValidator,
@@ -9,7 +10,7 @@ import {
   xmlRegisterInputProvider,
 } from "libxml2-wasm";
 
-import type { ErrorDetail } from "libxml2-wasm";
+import type { ErrorDetail, XmlNode, XmlTreeNode } from "libxml2-wasm";
 import type { SchemaDescriptor } from "./schemaRegistry";
 
 export type XsdDiagnostic = {
@@ -19,6 +20,8 @@ export type XsdDiagnostic = {
   line: number | null;
   column: number | null;
   xpath: string | null;
+  /** The faulty element, written like the parsers' source paths. */
+  path: string | null;
 };
 
 export type XsdValidationResult =
@@ -39,6 +42,34 @@ const SAFE_PARSE_OPTIONS = (
   | ParseOption.XML_PARSE_NO_SYS_CATALOG
 );
 
+function sameNameSiblings(element: XmlElement, direction: "prev" | "next"): number {
+  let count = 0;
+  for (let node: XmlTreeNode | null = element[direction]; node; node = node[direction]) {
+    if (node instanceof XmlElement && node.name === element.name) count += 1;
+  }
+  return count;
+}
+
+function sourcePath(document: XmlDocument, xpath: string): string | null {
+  const node: XmlNode | null = document.get(xpath);
+  let element = node instanceof XmlElement ? node : node?.parent ?? null;
+  let path = "";
+  for (; element; element = element.parent) {
+    const before = sameNameSiblings(element, "prev");
+    const index = before || sameNameSiblings(element, "next") ? `[${before + 1}]` : "";
+    path = `/${element.name}${index}${path}`;
+  }
+  return path || null;
+}
+
+function validationDiagnostics(document: XmlDocument, details: ErrorDetail[]): XsdDiagnostic[] {
+  const paths = new Map<string, string | null>();
+  return details.map((detail) => {
+    if (detail.xpath && !paths.has(detail.xpath)) paths.set(detail.xpath, sourcePath(document, detail.xpath));
+    return { ...diagnostic(detail), path: detail.xpath ? paths.get(detail.xpath) ?? null : null };
+  });
+}
+
 function diagnostic(detail: ErrorDetail): XsdDiagnostic {
   return {
     message: detail.message.trim(),
@@ -47,6 +78,7 @@ function diagnostic(detail: ErrorDetail): XsdDiagnostic {
     line: detail.line > 0 ? detail.line : null,
     column: detail.col > 0 ? detail.col : null,
     xpath: detail.xpath ?? null,
+    path: null,
   };
 }
 
@@ -132,7 +164,7 @@ export function validateXmlWithXsd(xmlBytes: Uint8Array, bundle: XsdSchemaBundle
       if (error instanceof XmlValidateError) {
         return {
           status: "invalid",
-          diagnostics: error.details.map(diagnostic),
+          diagnostics: validationDiagnostics(instanceDocument, error.details),
         };
       }
       return {

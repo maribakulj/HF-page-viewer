@@ -296,6 +296,67 @@ try {
     await page.getByLabel("Next word match").click();
     assert.ok((await settle()).width > fitted.width * 1.2, "Asking again for the same word recentres it");
   });
+  const markAt = async (x, y) => {
+    const p = await point(x, y);
+    return page.locator(".marks-canvas").evaluate((canvas, p) => {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = canvas.width / rect.width;
+      return [...canvas.getContext("2d").getImageData((p.x - rect.left) * ratio, (p.y - rect.top) * ratio, 1, 1).data];
+    }, p);
+  };
+  await scenario("findings are triaged by rule, marked on the page and stepped through", async () => {
+    const unsure = xml.replace('CONTENT="Beta"', 'CONTENT="Beta" WC="0.2"').replace('CONTENT="Gamma"', 'CONTENT="Gamma" WC="0.3"').replace('CONTENT="Alpha" HPOS="180"', 'CONTENT="Alpha" HPOS="300"');
+    await upload(1, "defects.xml", "application/xml", unsure);
+    await page.locator('.overlay-line[aria-label*="Alpha"]').waitFor({ state: "attached" });
+    await page.getByRole("button", { name: /^Validation \d/ }).click();
+    await page.getByRole("button", { name: /OCR\.WORD_OVERLAP 1$/ }).waitFor();
+    await page.getByRole("button", { name: /OCR\.LOW_CONFIDENCE 2$/ }).click();
+    await page.locator('.marks-canvas[data-marks="2"]').waitFor();
+    const [r, , b, alpha] = await markAt(500, 385);
+    assert.ok(alpha > 0 && b > r, "Information marks are blue");
+    assert.equal((await markAt(600, 1200))[3], 0);
+    await page.getByRole("button", { name: "Next in OCR.LOW_CONFIDENCE" }).click();
+    await expectTarget("word w2 ", true);
+    await page.getByRole("button", { name: "Next in OCR.LOW_CONFIDENCE" }).click();
+    await expectTarget("word w3 ", true);
+    await page.getByText("2 of 2", { exact: true }).waitFor();
+    await page.getByRole("group", { name: "Severities shown" }).getByRole("button", { name: /info/ }).click();
+    assert.equal(await page.getByRole("button", { name: /OCR\.LOW_CONFIDENCE/ }).count(), 0);
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
+    assert.equal(await page.locator(".marks-canvas").count(), 0, "Marks leave with their panel");
+  });
+  await scenario("a schema error leads to its element", async () => {
+    const strict = xml.replace("ns-v3#\">", "ns-v4#\" SCHEMAVERSION=\"4.4\">").replace('ID="w3" CONTENT="Gamma"', 'ID="w3"').replace('ID="p1"', 'ID="p1" PHYSICAL_IMG_NR="1"');
+    await upload(1, "schema.xml", "application/xml", strict);
+    await page.getByRole("button", { name: /^Validation \d/ }).click();
+    await page.getByRole("button", { name: /XML\.SCHEMA_INVALID/ }).click();
+    await page.getByRole("button", { name: "Next in XML.SCHEMA_INVALID" }).click();
+    await expectTarget("word w3", true);
+    await upload(1, "schema-valid.xml", "application/xml", strict.replace('ID="w3"', 'ID="w3" CONTENT="Gamma"'));
+    await page.getByText("XSD valid · ALTO 4.4").waitFor();
+  });
+  await scenario("two OCR results of one page are compared by position", async () => {
+    const other = `<?xml version="1.0"?><PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"><Page imageWidth="2400" imageHeight="3200"><TextRegion id="r"><TextLine id="l">${[
+      ["AI", 360, 130], ["pha", 492, 148], ["Beta", 760, 280], ["Delta", 1400, 280],
+    ].map(([text, x, width], index) => `<Word id="c${index}"><Coords points="${x},700 ${x + width},700 ${x + width},780 ${x},780"/><TextEquiv><Unicode>${text}</Unicode></TextEquiv></Word>`).join("")}</TextLine></TextRegion></Page></PcGts>`;
+    await upload(2, "other.xml", "application/xml", other);
+    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    const kinds = page.getByRole("group", { name: "Differences shown" });
+    for (const name of ["1different", "1missing", "1added", "0cut differently"]) await kinds.getByRole("button", { name: new RegExp(name.replace(/(\d)/, "$1\\s*")) }).waitFor();
+    await page.getByText("1 of 4 words are identical").waitFor();
+    await page.locator('.marks-canvas[data-marks="3"]').waitFor();
+    const next = page.getByRole("button", { name: "Next in differences" });
+    await next.click();
+    await expectTarget("word w1 ", true);
+    assert.match(await page.locator(".review-row.is-active").innerText(), /Alpha[\s\S]*AI pha/);
+    const before = await settle();
+    await next.click();
+    assert.match(await page.locator(".review-row.is-active").innerText(), /added\s+Delta/);
+    assert.notDeepEqual(await settle(), before, "An element absent from the loaded XML is still shown");
+    await page.getByRole("button", { name: "Remove comparison" }).click();
+    await page.getByText("Load an XML file, then a second reading").waitFor();
+    assert.equal(await page.locator(".marks-canvas").count(), 0);
+  });
   assert.deepEqual(errors, [], "No uncaught browser exceptions");
   await writeFile(resolve(output, "results.json"), JSON.stringify(results, null, 2));
   console.log(JSON.stringify(results, null, 2));

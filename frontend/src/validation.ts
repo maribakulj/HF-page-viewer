@@ -556,7 +556,7 @@ export const VALIDATION_RULES: ValidationRule[] = [
   nonPixelUnitRule,
 ];
 
-function summarize(findings: ValidationFinding[]): ValidationSummary {
+export function summarizeFindings(findings: ValidationFinding[]): ValidationSummary {
   const summary: ValidationSummary = { errors: 0, warnings: 0, info: 0, total: findings.length };
   for (const item of findings) {
     if (item.severity === "error") summary.errors += 1;
@@ -588,7 +588,7 @@ export function validateDocument(document: PageDocumentDTO, context: ValidationC
     source_format: document.source_format,
     source_version: document.source_version,
     page_count: document.pages.length,
-    summary: summarize(findings),
+    summary: summarizeFindings(findings),
     findings,
   };
 }

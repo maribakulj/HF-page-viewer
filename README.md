@@ -42,8 +42,10 @@ The deployed Hugging Face Space is deliberately **static**. The production Space
 - explicit image/XML dimension alignment diagnostics;
 - deterministic browser-side validation with stable rule IDs for geometry, confidence, XML IDs, reading order, provenance and selected IIIF context;
 - normative XSD validation for pinned ALTO 4.4 and PAGE XML 2019-07-15 schemas through `libxml2-wasm` in a dedicated browser Worker;
-- schema diagnostics mapped to `XML.SCHEMA_INVALID` findings with line/XPath evidence when available;
-- validation findings linked back to viewer targets, with evidence/remediation and JSON report export;
+- schema diagnostics mapped to `XML.SCHEMA_INVALID` findings that lead to the faulty element, with line/XPath evidence;
+- rules for typical OCR defects: overlapping words or lines, aberrant heights, low confidence;
+- validation findings grouped by rule, filtered, marked on the page and stepped through, with evidence/remediation and JSON report export (see [`docs/VALIDATION_MODEL.md`](docs/VALIDATION_MODEL.md));
+- comparison of two OCR results of one page, ALTO or PAGE, matched by position (see [`docs/COMPARISON.md`](docs/COMPARISON.md));
 - explicit `XSD not pinned for this version` status for parseable legacy/other namespaces rather than validating them against the wrong schema;
 - reproducible Chrome-headless overlay benchmarks comparing full SVG with adaptive rendering at 1k/10k/50k source-geometry loads; results are documented in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md);
 - reproducible live-IIIF browser smoke tests for real Image 2/3 and Presentation endpoints; evidence is documented in [`docs/IIIF.md`](docs/IIIF.md);
@@ -135,7 +137,7 @@ The Vite build is emitted to `dist/` at the repository root. In production, GitH
 - IIIF Presentation API 2.1/3.x: provider-neutral Manifest/Canvas/painting-image normalization and explicit ambiguity handling;
 - historical IIIF Image API 1.1 is currently outside the supported image-service scope and is reported explicitly as unsupported rather than guessed.
 
-See `docs/ARCHITECTURE.md`, `docs/ALTO_ADAPTER.md`, `docs/PAGE_XML_ADAPTER.md`, `docs/VALIDATION_MODEL.md`, `docs/SCHEMAS.md`, `docs/IIIF.md`, `docs/PERFORMANCE.md`, `docs/ROADMAP.md` and the ADRs in `docs/adr/`.
+See `docs/ARCHITECTURE.md`, `docs/ALTO_ADAPTER.md`, `docs/PAGE_XML_ADAPTER.md`, `docs/VALIDATION_MODEL.md`, `docs/COMPARISON.md`, `docs/SCHEMAS.md`, `docs/IIIF.md`, `docs/PERFORMANCE.md`, `docs/ROADMAP.md` and the ADRs in `docs/adr/`.
 
 ## License
 

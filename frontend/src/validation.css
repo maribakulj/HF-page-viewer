@@ -18,16 +18,10 @@
 .xsd-invalid, .xsd-error { border-left-color: #c9473c; background: #fff7f6; }
 .xsd-validating { border-left-color: #5e84ad; background: #f5f9fe; }
 .xsd-unsupported { border-left-color: #b38a43; background: #fffaf0; }
-.validation-summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.validation-summary-grid > div { display: grid; padding: 8px; border: 1px solid #e2e7ee; border-radius: 7px; background: #fafbfd; }
-.validation-summary-grid strong { font-size: .92rem; }
-.validation-summary-grid span { color: #778195; font-size: .64rem; text-transform: uppercase; }
 .validation-finding { display: grid; gap: 7px; padding: 10px; border: 1px solid #e0e5ec; border-left-width: 3px; border-radius: 7px; background: #fff; }
 .validation-finding.validation-error { border-left-color: #c9473c; }
 .validation-finding.validation-warning { border-left-color: #c38a27; }
 .validation-finding.validation-info { border-left-color: #4c79aa; }
-.validation-finding-heading { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.validation-finding-heading strong { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; }
 .severity-chip { padding: 3px 6px; border-radius: 999px; font-size: .61rem; font-weight: 800; text-transform: uppercase; }
 .severity-chip.severity-error { color: #8f2f27; background: #ffebe8; }
 .severity-chip.severity-warning { color: #775018; background: #fff3dc; }

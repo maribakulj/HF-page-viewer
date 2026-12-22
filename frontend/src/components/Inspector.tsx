@@ -1,12 +1,20 @@
 import { useState } from "react";
 
+import type { ComparisonGroup } from "../ocrComparison";
+import type { PageMark } from "../pageMarks";
 import { formatGeometry } from "../pageModel";
 import type { AlignmentStatus, PageCounts } from "../pageModel";
 import type { ImageInfo, OverlayNode, PageDocumentDTO, PageDTO, RegionDTO, TextLineDTO, WordDTO } from "../types";
 import type { ValidationFinding, ValidationReport } from "../validation";
 import type { BrowserXsdValidation } from "../xsdValidationProtocol";
+import { ComparePanel } from "./ComparePanel";
+import type { ComparisonSource } from "./ComparePanel";
+import { ValidationPanel } from "./ValidationPanel";
+import "../review.css";
 
-type InspectorTab = "overview" | "structure" | "validation" | "metadata";
+const COMPACT_COUNT = new Intl.NumberFormat("en", { notation: "compact" });
+
+type InspectorTab = "overview" | "structure" | "validation" | "compare" | "metadata";
 type TreeNode = { key: string; id: string; label: string; children: TreeNode[] };
 
 function regionTree(region: RegionDTO): TreeNode {
@@ -77,56 +85,6 @@ function SelectionCard({ selected }: { selected: OverlayNode | null }) {
   );
 }
 
-function downloadValidationReport(report: ValidationReport): void {
-  const blob = new Blob([`${JSON.stringify(report, null, 2)}\n`], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const anchor = window.document.createElement("a");
-  anchor.href = url;
-  anchor.download = `hf-page-viewer-validation-${report.source_format}-${report.source_version ?? "unknown"}.json`;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-function FindingCard({ finding, onSelect }: { finding: ValidationFinding; onSelect: (finding: ValidationFinding) => void }) {
-  const navigable = finding.target.page_index != null || finding.target.node_key != null;
-  return (
-    <article className={`validation-finding validation-${finding.severity}`}>
-      <div className="validation-finding-heading">
-        <span className={`severity-chip severity-${finding.severity}`}>{finding.severity}</span>
-        <strong>{finding.rule_id}</strong>
-      </div>
-      <p>{finding.message}</p>
-      <dl className="compact-dl validation-location">
-        <div><dt>Page</dt><dd>{finding.target.page_index == null ? "—" : finding.target.page_index + 1}</dd></div>
-        <div><dt>Element</dt><dd>{finding.target.element_id ?? "—"}</dd></div>
-        <div><dt>Source</dt><dd>{finding.target.source_path ?? "—"}</dd></div>
-      </dl>
-      {finding.remediation && <p className="validation-remediation">{finding.remediation}</p>}
-      <div className="validation-actions">
-        {navigable && <button type="button" onClick={() => onSelect(finding)}>Inspect target</button>}
-        <details><summary>Evidence</summary><pre>{JSON.stringify(finding.evidence, null, 2)}</pre></details>
-      </div>
-    </article>
-  );
-}
-
-function XsdStatusCard({ validation }: { validation: BrowserXsdValidation }) {
-  if (validation.status === "idle") return null;
-  if (validation.status === "validating") {
-    return <div className="xsd-status xsd-validating"><strong>XSD · {validation.schemaLabel}</strong><p>Validating in a browser Worker…</p></div>;
-  }
-  if (validation.status === "unsupported") {
-    return <div className="xsd-status xsd-unsupported"><strong>XSD not pinned for this version</strong><p>{validation.reason}</p></div>;
-  }
-  if (validation.status === "valid") {
-    return <div className="xsd-status xsd-valid"><strong>XSD valid · {validation.schemaLabel}</strong><p>Normative schema validation completed locally with libxml2-wasm.</p></div>;
-  }
-  if (validation.status === "invalid") {
-    return <div className="xsd-status xsd-invalid"><strong>XSD invalid · {validation.schemaLabel}</strong><p>{validation.diagnostics.length} schema diagnostic{validation.diagnostics.length === 1 ? "" : "s"}; each diagnostic is included below as XML.SCHEMA_INVALID.</p></div>;
-  }
-  return <div className="xsd-status xsd-error"><strong>XSD validator error · {validation.schemaLabel}</strong><p>{validation.stage}: {validation.message}</p></div>;
-}
-
 export function Inspector({
   document,
   page,
@@ -137,8 +95,13 @@ export function Inspector({
   alignment,
   validationReport,
   xsdValidation,
+  nodes,
+  pageIndex,
+  comparison,
   onSelect,
   onValidationSelect,
+  onComparisonFocus,
+  onMarksChange,
 }: {
   document: PageDocumentDTO | null;
   page: PageDTO | null;
@@ -150,14 +113,20 @@ export function Inspector({
   validationReport: ValidationReport | null;
   xsdValidation: BrowserXsdValidation;
   onSelect: (key: string) => void;
+  nodes: OverlayNode[];
+  pageIndex: number;
+  comparison: ComparisonSource | null;
   onValidationSelect: (finding: ValidationFinding) => void;
+  onComparisonFocus: (group: ComparisonGroup) => void;
+  onMarksChange: (marks: PageMark[]) => void;
 }) {
   const [tab, setTab] = useState<InspectorTab>("overview");
   const tree = page?.regions.map(regionTree) ?? [];
   const tabs: { id: InspectorTab; label: string }[] = [
     { id: "overview", label: "Overview" },
     { id: "structure", label: "Structure" },
-    { id: "validation", label: validationReport ? `Validation ${validationReport.summary.total}` : "Validation" },
+    { id: "validation", label: validationReport ? `Validation ${COMPACT_COUNT.format(validationReport.summary.total)}` : "Validation" },
+    { id: "compare", label: "Compare" },
     { id: "metadata", label: "Metadata" },
   ];
 
@@ -184,21 +153,12 @@ export function Inspector({
         {tab === "structure" && (tree.length ? <ul className="tree-list">{tree.map((node) => <TreeBranch key={node.key} node={node} selectedKey={selectedKey} onSelect={onSelect} />)}</ul> : <p className="muted">No parsed structure yet.</p>)}
 
         {tab === "validation" && (validationReport ? (
-          <div className="validation-stack">
-            <div className="validation-toolbar">
-              <div><strong>Validator {validationReport.validator_version}</strong><p>{validationReport.summary.total} deterministic finding{validationReport.summary.total === 1 ? "" : "s"}</p></div>
-              <button type="button" onClick={() => downloadValidationReport(validationReport)}>Export JSON</button>
-            </div>
-            <XsdStatusCard validation={xsdValidation} />
-            <div className="validation-summary-grid">
-              <div><strong>{validationReport.summary.errors}</strong><span>errors</span></div>
-              <div><strong>{validationReport.summary.warnings}</strong><span>warnings</span></div>
-              <div><strong>{validationReport.summary.info}</strong><span>info</span></div>
-            </div>
-            {validationReport.findings.length ? validationReport.findings.map((finding, index) => <FindingCard key={`${finding.rule_id}:${finding.target.source_path ?? finding.target.element_id ?? index}:${index}`} finding={finding} onSelect={onValidationSelect} />) : <p className="validation-clean">No deterministic findings from the currently implemented rules.</p>}
-            <p className="muted validation-scope-note">Semantic rules run for every parsed document. Normative XSD currently runs only for the explicitly pinned ALTO 4.4 and PAGE XML 2019-07-15 schemas.</p>
-          </div>
+          <ValidationPanel report={validationReport} xsdValidation={xsdValidation} nodes={nodes} pageIndex={pageIndex} onSelect={onValidationSelect} onMarksChange={onMarksChange} />
         ) : <p className="muted">Load ALTO or PAGE XML to run validation.</p>)}
+
+        {tab === "compare" && (page && comparison ? (
+          <ComparePanel key={comparison.name} page={page} nodes={nodes} pageIndex={pageIndex} comparison={comparison} onFocus={onComparisonFocus} onMarksChange={onMarksChange} />
+        ) : <p className="muted">Load an XML file, then a second reading of the same page under “Comparison XML”, to see where two OCR results differ.</p>)}
 
         {tab === "metadata" && (document ? <div className="metadata-stack"><section><h3>Source metadata</h3><dl className="attribute-list">{document.metadata.map((entry, index) => <div key={`${entry.label}:${index}`}><dt>{entry.label}</dt><dd>{entry.value}</dd></div>)}</dl></section><section><h3>Processing</h3>{document.processing_steps.length ? document.processing_steps.map((step, index) => <article className="metadata-card" key={step.identifier ?? index}><strong>{step.software_name ?? "Unnamed processing step"}</strong><p>{[step.software_version, step.timestamp].filter(Boolean).join(" · ") || "No version/date"}</p></article>) : <p className="muted">No processing history encoded.</p>}</section><section><h3>Styles, tags & extensions</h3>{document.extensions.length ? document.extensions.map((extension, index) => <article className="metadata-card" key={`${extension.category}:${extension.identifier ?? index}`}><strong>{extension.category} · {extension.name}</strong><p>{extension.identifier ?? extension.text ?? "No ID"}</p></article>) : <p className="muted">No extensions encoded.</p>}</section></div> : <p className="muted">Load ALTO or PAGE XML to inspect metadata.</p>)}
       </div>

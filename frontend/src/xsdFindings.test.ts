@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { PageDocumentDTO } from "./types";
 import type { ValidationReport } from "./validation";
 import { combineValidationReport, COMBINED_VALIDATOR_VERSION } from "./xsdFindings";
 
@@ -10,6 +11,11 @@ const base: ValidationReport = {
   page_count: 1,
   summary: { errors: 0, warnings: 0, info: 0, total: 0 },
   findings: [],
+};
+
+const document: PageDocumentDTO = {
+  source_format: "alto", source_version: "4.4", namespace: null, pages: [], metadata: [],
+  processing_steps: [], extensions: [], notices: [], source_attributes: {},
 };
 
 describe("combined validation report", () => {
@@ -25,8 +31,9 @@ describe("combined validation report", () => {
         line: 12,
         column: null,
         xpath: "/*/*[2]/*/*/*/*",
+        path: null,
       }],
-    });
+    }, document);
 
     expect(report.validator_version).toBe(COMBINED_VALIDATOR_VERSION);
     expect(report.schema_validation).toEqual({
@@ -48,7 +55,7 @@ describe("combined validation report", () => {
     const report = combineValidationReport(base, {
       status: "unsupported",
       reason: "No pinned XSD is registered for ALTO 3.1.",
-    });
+    }, document);
     expect(report.findings).toEqual([]);
     expect(report.schema_validation.status).toBe("unsupported");
     expect(report.schema_validation.reason).toContain("No pinned XSD");

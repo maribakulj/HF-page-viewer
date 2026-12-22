@@ -13,11 +13,11 @@ Both layers remain independent of React and no production validation request rea
 
 ## Finding contract
 
-The combined exported report is version `0.2.0` and includes both findings and explicit schema-validation status:
+The combined exported report is version `0.4.0` and includes both findings and explicit schema-validation status:
 
 ```json
 {
-  "validator_version": "0.2.0",
+  "validator_version": "0.4.0",
   "source_format": "alto",
   "source_version": "4.4",
   "page_count": 1,
@@ -39,10 +39,10 @@ The combined exported report is version `0.2.0` and includes both findings and e
       "severity": "error",
       "message": "The attribute CONTENT is required.",
       "target": {
-        "page_index": null,
-        "element_id": null,
-        "node_key": null,
-        "source_path": "/*/*[2]/*/*/*/*"
+        "page_index": 0,
+        "element_id": "w1",
+        "node_key": "word:/alto/Layout/Page/PrintSpace/TextBlock/TextLine/String",
+        "source_path": "/alto/Layout/Page/PrintSpace/TextBlock/TextLine/String"
       },
       "evidence": {
         "schema_id": "alto-4.4",
@@ -55,7 +55,7 @@ The combined exported report is version `0.2.0` and includes both findings and e
 }
 ```
 
-The `node_key` used by semantic findings is deliberately compatible with viewer selection. XSD diagnostics come from libxml2 and therefore expose source line/XPath evidence when the schema engine can provide it rather than pretending that a normalized viewer node is always available.
+The `node_key` is deliberately compatible with viewer selection. XSD diagnostics come from libxml2, which gives a line and an anonymous XPath. While the document is still in memory, the Worker resolves that XPath to a path written like the parsers' source paths. The finding then targets that element or its closest ancestor known to the viewer: an error on an `SP` leads to its line. `source_path` always names the faulty element itself. When nothing matches, as for an error in `Description`, `page_index`, `element_id` and `node_key` stay null.
 
 Severities:
 
@@ -89,6 +89,16 @@ Containment currently uses bounding-box containment for boxes and polygon envelo
 
 - `TEXT.CONFIDENCE_RANGE`
 
+### OCR defects
+
+- `OCR.WORD_OVERLAP` (warning): two words of one line share at least 25% of the narrower width and 50% of the shorter height;
+- `OCR.LINE_OVERLAP` (warning): two lines of a page share at least 40% of the smaller area. Polygons are sampled, because the envelopes of skewed lines overlap even when the lines do not;
+- `OCR.HEIGHT_OUTLIER` (info): a line more than 2 times as high as the median of its region (5 lines or more), or a word more than 2.5 times as high as the median of its line (4 words or more). A drop capital or a heading inside a text block is reported too;
+- `OCR.LOW_CONFIDENCE` (info): a non-empty word with a confidence below 50%;
+- `OCR.CONFIDENCE_UNINFORMATIVE` (info): replaces the previous rule on a page where 10 words or more have a confidence and all of them are 0, which some engines write when they have no score.
+
+These thresholds are reading aids chosen for this viewer, not values taken from a standard, and were tuned on synthetic pages. They are constants at the top of `ocrValidation.ts`. A line that the engine missed altogether cannot be found from the XML alone.
+
 ### Reading order
 
 - `ORDER.DANGLING_REFERENCE`
@@ -104,7 +114,7 @@ Containment currently uses bounding-box containment for boxes and polygon envelo
 
 ## Normative XSD validation
 
-Implemented in validator 0.2.0:
+Implemented:
 
 - `XML.SCHEMA_INVALID`
 
@@ -147,8 +157,10 @@ The Inspector exposes a **Validation** tab with:
 
 - semantic + XSD error/warning/info counts;
 - explicit XSD status/schema label;
-- individual findings with source path, remediation and evidence;
-- navigation from semantic findings to their page/overlay target;
+- findings grouped by rule, most severe first, then most frequent;
+- filters by severity, by text (rule, element or message) and, for documents with several pages, by current page;
+- one open rule at a time, with previous/next navigation to the page target; the current finding shows its source path, remediation and evidence. The place is kept when an edit removes a finding;
+- marks on the page for the open rule, or for every finding shown when no rule is open. They leave with the tab and can be turned off;
 - libxml2 line/XPath evidence for XSD findings;
 - JSON export of the complete versioned report including `schema_validation`.
 
@@ -164,7 +176,9 @@ The browser test suite covers:
 - representative ALTO 4.4 validated against the pinned official ALTO schema + XLink dependency;
 - representative PAGE 2019-07-15 validated against the pinned official PAGE schema;
 - deliberately invalid ALTO/PAGE variants rejected by the corresponding official XSD;
-- mapping XSD diagnostics into exported `XML.SCHEMA_INVALID` findings.
+- mapping XSD diagnostics into exported `XML.SCHEMA_INVALID` findings and to viewer elements;
+- OCR defect rules, including ordinary layouts that must stay silent;
+- grouping, filtering and navigation of findings.
 
 The build gate also verifies that all pinned XSD assets are present in the final static `dist/` tree.
 

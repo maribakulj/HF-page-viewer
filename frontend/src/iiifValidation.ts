@@ -1,20 +1,11 @@
+import { summarizeFindings } from "./validation";
 import type { IiifImageService, IiifInspection } from "./iiifModel";
 import type { IiifSelection } from "./iiifViewer";
 import { resolveIiifSelection } from "./iiifViewer";
 import type { PageDocumentDTO } from "./types";
-import type { ValidationFinding, ValidationReport, ValidationSummary } from "./validation";
+import type { ValidationFinding, ValidationReport } from "./validation";
 
 export const IIIF_VALIDATOR_VERSION = "0.4.0";
-
-function summarize(findings: ValidationFinding[]): ValidationSummary {
-  const summary: ValidationSummary = { errors: 0, warnings: 0, info: 0, total: findings.length };
-  for (const finding of findings) {
-    if (finding.severity === "error") summary.errors += 1;
-    else if (finding.severity === "warning") summary.warnings += 1;
-    else summary.info += 1;
-  }
-  return summary;
-}
 
 function pageTarget(document: PageDocumentDTO, pageIndex: number) {
   const page = document.pages[pageIndex];
@@ -140,7 +131,7 @@ export function applyIiifValidation<T extends ValidationReport>(
   return {
     ...base,
     validator_version: IIIF_VALIDATOR_VERSION,
-    summary: summarize(findings),
+    summary: summarizeFindings(findings),
     findings,
   };
 }
