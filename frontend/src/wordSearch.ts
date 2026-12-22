@@ -67,3 +67,18 @@ export function wrapSearchIndex(index: number, matchCount: number): number {
   if (matchCount <= 0) return 0;
   return ((index % matchCount) + matchCount) % matchCount;
 }
+
+/** The match last navigated to. Its index is kept for when an edit makes that match disappear. */
+export type SearchCursor = { nodeKey: string; index: number } | null;
+
+export function activeSearchIndex(matches: WordSearchMatch[], cursor: SearchCursor): number | null {
+  const index = cursor ? matches.findIndex((match) => match.nodeKey === cursor.nodeKey) : -1;
+  return index < 0 ? null : index;
+}
+
+/** Steps from the active match or, once corrected, from the place it left: nothing is skipped. */
+export function stepSearch(matches: WordSearchMatch[], cursor: SearchCursor, step: 1 | -1): number {
+  const active = activeSearchIndex(matches, cursor);
+  const next = active != null ? active + step : (cursor?.index ?? 0) + (step > 0 ? 0 : -1);
+  return wrapSearchIndex(next, matches.length);
+}

@@ -44,6 +44,9 @@ type ViewerLoadDiagnostic = {
   source: string | null;
 };
 
+/** A new object asks the viewer to move once, even to the element it already shows. */
+export type FocusRequest = { key: string };
+
 const DEFAULT_RENDER_VIEW: RenderViewState = {
   lod: "overview",
   relativeZoom: null,
@@ -170,7 +173,7 @@ export function PageViewer({
   selectedKey,
   highlightedKeys,
   searchActiveKey = null,
-  focusKey,
+  focus,
   alignment,
   background = "scan",
   interactiveBudget = INTERACTIVE_SVG_BUDGET,
@@ -185,7 +188,7 @@ export function PageViewer({
   selectedKey: string | null;
   highlightedKeys: ReadonlySet<string>;
   searchActiveKey?: string | null;
-  focusKey: string | null;
+  focus: FocusRequest | null;
   alignment: AlignmentStatus;
   background?: PageBackground;
   interactiveBudget?: number;
@@ -200,6 +203,8 @@ export function PageViewer({
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
   const syncOverlayRef = useRef<() => void>(() => undefined);
   const focusTargetRef = useRef<() => void>(() => undefined);
+  const focusPendingRef = useRef(false);
+  const focusKey = focus?.key ?? null;
   const updateRenderViewRef = useRef<() => void>(() => undefined);
   const pageRef = useRef<PageDTO | null>(page);
   const alignmentRef = useRef(alignment);
@@ -341,13 +346,14 @@ export function PageViewer({
     return () => cancelAnimationFrame(frame);
   }, [alignment.canRender, page]);
 
-  const focusNode = useCallback((key: string | null): void => {
-    if (!key || !page || !alignment.canRender) return;
+  /** Returns false while the viewer is not ready to move. */
+  const focusNode = useCallback((key: string | null): boolean => {
     const viewer = viewerRef.current;
     const item = viewer?.world.getItemAt(0);
+    if (!page || !alignment.canRender || !viewer || !item) return false;
     const node = nodes.find((candidate) => candidate.key === key) ?? null;
     const imageRect = focusImageRectForNode(node, page, image.width, image.height);
-    if (!viewer || !item || !imageRect) return;
+    if (!imageRect) return true;
 
     const viewportBounds = item.imageToViewportRectangle(
       imageRect.x,
@@ -356,13 +362,17 @@ export function PageViewer({
       imageRect.height,
     );
     viewer.viewport.fitBoundsWithConstraints(viewportBounds, false);
+    return true;
   }, [alignment.canRender, image.height, image.width, nodes, page]);
 
+  useEffect(() => { focusPendingRef.current = focus !== null; }, [focus]);
   useEffect(() => {
-    focusTargetRef.current = () => focusNode(focusKey);
-    const frame = requestAnimationFrame(() => focusNode(focusKey));
+    const applyFocus = () => { if (focusNode(focusKey)) focusPendingRef.current = false; };
+    focusTargetRef.current = applyFocus;
+    // Edits also rebuild the nodes: move only for a request that has not been served yet.
+    const frame = requestAnimationFrame(() => { if (focusPendingRef.current) applyFocus(); });
     return () => cancelAnimationFrame(frame);
-  }, [focusKey, focusNode]);
+  }, [focus, focusKey, focusNode]);
 
   const safeInteractiveBudget = Math.max(1, Math.floor(interactiveBudget));
   const effectiveLod: RenderLod = renderPolicy === "all" ? "glyphs" : renderView.lod;

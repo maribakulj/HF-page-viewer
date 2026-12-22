@@ -218,8 +218,15 @@ try {
     await background("Scan").click();
     assert.equal(await page.locator(".sheet-canvas").count(), 0);
   });
-  await scenario("blank sheet shows non-pixel XML that cannot be aligned with the scan", async () => {
-    await upload(1, "mm10.xml", "application/xml", xml.replace(">pixel<", ">mm10<"));
+  await scenario("mm10 coordinates line up with a scan of the same proportions", async () => {
+    const tenths = xml.replace(">pixel<", ">mm10<").replace(/(HPOS|VPOS|WIDTH|HEIGHT)="(\d+)"/g, (_, name, value) => `${name}="${Number(value) / 2}"`);
+    await upload(1, "mm10.xml", "application/xml", tenths);
+    await page.locator(".alignment-strip.alignment-scaled", { hasText: "mm10" }).waitFor();
+    await click(450, 370); await expectTarget("word w2", true);
+    await click(250, 710); await expectTarget("word w3", true);
+  });
+  await scenario("blank sheet shows XML that cannot be aligned with the scan", async () => {
+    await upload(1, "unsized.xml", "application/xml", xml.replace('ID="p1" WIDTH="1200" HEIGHT="1600"', 'ID="p1"'));
     await page.locator(".alignment-blocked").first().waitFor();
     assert.equal(await page.locator(".page-overlay").count(), 0);
     await background("Blank").click();
@@ -237,6 +244,57 @@ try {
     const exported = await readFile(await download.path(), "utf8");
     assert.match(exported, /encoding="UTF-8"/);
     assert.deepEqual(exported.match(/CONTENT="[^"]*"/g), ['CONTENT="\u00e9t\u00e9"', 'CONTENT="B\u00eata"', 'CONTENT="Gamma"']);
+  });
+  const viewBounds = () => page.locator(".page-overlay").boundingBox();
+  const settle = async () => {
+    for (let last = null; ;) {
+      const next = JSON.stringify(await viewBounds());
+      if (next === last) return JSON.parse(next);
+      last = next;
+      await delay(250);
+    }
+  };
+  const editWord = async (value) => {
+    await page.getByLabel("Edit selected word").getByRole("textbox").fill(value);
+    await page.getByRole("button", { name: "Apply text edit" }).click();
+  };
+  const search = () => page.getByLabel("Word search", { exact: true });
+  await scenario("search keeps its place through edits and page changes", async () => {
+    const first = xml.replace(/CONTENT="(Alpha|Beta|Gamma)"/g, 'CONTENT="armes"').match(/<Page [\s\S]*<\/Page>/)[0];
+    const second = first.replace(/ID="(\w+)"/g, 'ID="$1b"');
+    await upload(1, "two-pages.xml", "application/xml", xml.replace(/<Page [\s\S]*<\/Page>/, first + second));
+    await search().getByRole("searchbox").fill("armes");
+    await search().getByText("1 of 6 \u00b7 page 1").waitFor();
+    await page.getByLabel("Next word match").click();
+    await page.getByLabel("Next word match").click();
+    await search().getByText("3 of 6 \u00b7 page 1").waitFor();
+    await expectTarget("word w3 ", true);
+    const before = await settle();
+    await editWord("arm\u00e9es");
+    await search().getByText("5 matches").waitFor();
+    await expectTarget("word w3 \u00b7 arm\u00e9es", true);
+    assert.deepEqual(await settle(), before, "An edit must not move the view");
+    await page.getByLabel("Next word match").click();
+    await search().getByText("3 of 5 \u00b7 page 2").waitFor();
+    await page.getByLabel("XML page").selectOption("0");
+    await delay(400);
+    assert.equal(await page.getByLabel("XML page").inputValue(), "0", "An active search must not pull the page back");
+  });
+  await scenario("the view moves only on request", async () => {
+    await page.getByRole("button", { name: "Toggle overlap inspection mode" }).click();
+    await search().getByRole("searchbox").fill("Gamma");
+    await expectTarget("word w3 ", true);
+    const focused = await settle();
+    await page.getByRole("button", { name: "Fit page", exact: true }).click();
+    const fitted = await settle();
+    assert.ok(focused.width > fitted.width * 1.2, "Search zooms to its match");
+    const box = page.getByLabel("Edit selected bounding box");
+    await box.getByLabel("X", { exact: true }).fill("190");
+    await box.getByRole("button", { name: /apply/i }).click();
+    await page.getByText("Working copy \u00b7 1 edit").waitFor();
+    assert.deepEqual(await settle(), fitted, "A geometry edit must not move the view");
+    await page.getByLabel("Next word match").click();
+    assert.ok((await settle()).width > fitted.width * 1.2, "Asking again for the same word recentres it");
   });
   assert.deepEqual(errors, [], "No uncaught browser exceptions");
   await writeFile(resolve(output, "results.json"), JSON.stringify(results, null, 2));
