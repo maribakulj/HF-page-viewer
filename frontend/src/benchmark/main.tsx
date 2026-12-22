@@ -205,7 +205,7 @@ function BenchmarkApp({
           layers={layers}
           selectedKey={selectedKey}
           highlightedKeys={EMPTY_KEYS}
-          focusKey={null}
+          focus={null}
           alignment={alignment}
           interactiveBudget={config.policy === "all" ? nodes.length : undefined}
           renderPolicy={config.policy}

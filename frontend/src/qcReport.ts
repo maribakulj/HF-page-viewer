@@ -73,7 +73,7 @@ export type QcReport = {
     }>;
   };
   image: {
-    source_kind: "local" | "iiif" | null; name: string | null; width: number | null; height: number | null;
+    source_kind: NonNullable<ImageInfo["source_kind"]> | null; name: string | null; width: number | null; height: number | null;
     tile_source_url: string | null; local_fingerprint: FileFingerprint | null;
   };
   iiif: null | {

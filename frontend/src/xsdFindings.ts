@@ -1,7 +1,9 @@
-import type { ValidationFinding, ValidationReport, ValidationSummary } from "./validation";
+import { summarizeFindings } from "./validation";
+import type { ValidationFinding, ValidationReport, ValidationTarget } from "./validation";
+import type { PageDocumentDTO, RegionDTO, SourceRefDTO } from "./types";
 import type { BrowserXsdValidation } from "./xsdValidationProtocol";
 
-export const COMBINED_VALIDATOR_VERSION = "0.3.0";
+export const COMBINED_VALIDATOR_VERSION = "0.4.0";
 
 export type SchemaValidationExport = {
   status: Exclude<BrowserXsdValidation["status"], "idle" | "validating"> | "pending";
@@ -16,17 +18,41 @@ export type CombinedValidationReport = ValidationReport & {
   schema_validation: SchemaValidationExport;
 };
 
-function summarize(findings: ValidationFinding[]): ValidationSummary {
-  const summary: ValidationSummary = { errors: 0, warnings: 0, info: 0, total: findings.length };
-  for (const finding of findings) {
-    if (finding.severity === "error") summary.errors += 1;
-    else if (finding.severity === "warning") summary.warnings += 1;
-    else summary.info += 1;
-  }
-  return summary;
+/** Every element the viewer can select, by source path. */
+function selectableTargets(document: PageDocumentDTO): Map<string, ValidationTarget> {
+  const targets = new Map<string, ValidationTarget>();
+  document.pages.forEach((page, page_index) => {
+    const add = (kind: string | null, element: { element_id: string; source_ref: SourceRefDTO | null }): void => {
+      const path = element.source_ref?.path;
+      if (path) targets.set(path, { page_index, element_id: element.element_id, node_key: kind && `${kind}:${path}`, source_path: path });
+    };
+    const visit = (region: RegionDTO): void => {
+      add("region", region);
+      for (const line of region.lines) {
+        add("line", line);
+        for (const word of line.words) {
+          add("word", word);
+          word.glyphs.forEach((glyph) => add("glyph", glyph));
+        }
+      }
+      region.regions.forEach(visit);
+    };
+    add(null, page);
+    page.regions.forEach(visit);
+  });
+  return targets;
 }
 
-function invalidSchemaFindings(validation: Extract<BrowserXsdValidation, { status: "invalid" }>): ValidationFinding[] {
+/** The faulty element, or its closest ancestor known to the viewer (an SP leads to its line). */
+function schemaTarget(targets: Map<string, ValidationTarget>, path: string | null, xpath: string | null): ValidationTarget {
+  for (let current = path ?? ""; current; current = current.slice(0, current.lastIndexOf("/"))) {
+    const target = targets.get(current);
+    if (target) return { ...target, source_path: path };
+  }
+  return { page_index: null, element_id: null, node_key: null, source_path: path ?? xpath };
+}
+
+function invalidSchemaFindings(validation: Extract<BrowserXsdValidation, { status: "invalid" }>, document: PageDocumentDTO): ValidationFinding[] {
   if (validation.diagnostics.length === 0) {
     return [{
       rule_id: "XML.SCHEMA_INVALID",
@@ -38,16 +64,12 @@ function invalidSchemaFindings(validation: Extract<BrowserXsdValidation, { statu
     }];
   }
 
+  const targets = selectableTargets(document);
   return validation.diagnostics.map((diagnostic) => ({
     rule_id: "XML.SCHEMA_INVALID",
     severity: "error" as const,
     message: diagnostic.message,
-    target: {
-      page_index: null,
-      element_id: null,
-      node_key: null,
-      source_path: diagnostic.xpath,
-    },
+    target: schemaTarget(targets, diagnostic.path, diagnostic.xpath),
     evidence: {
       schema_id: validation.schemaId,
       schema_label: validation.schemaLabel,
@@ -97,13 +119,13 @@ export function exportSchemaValidation(validation: BrowserXsdValidation): Schema
   };
 }
 
-export function combineValidationReport(base: ValidationReport, xsd: BrowserXsdValidation): CombinedValidationReport {
-  const extra = xsd.status === "invalid" ? invalidSchemaFindings(xsd) : [];
+export function combineValidationReport(base: ValidationReport, xsd: BrowserXsdValidation, document: PageDocumentDTO): CombinedValidationReport {
+  const extra = xsd.status === "invalid" ? invalidSchemaFindings(xsd, document) : [];
   const findings = [...extra, ...base.findings];
   return {
     ...base,
     validator_version: COMBINED_VALIDATOR_VERSION,
-    summary: summarize(findings),
+    summary: summarizeFindings(findings),
     findings,
     schema_validation: exportSchemaValidation(xsd),
   };

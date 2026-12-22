@@ -21,17 +21,21 @@ Workflow:
 5. export a corrected XML derived from the original source;
 6. undo or reset text and bbox edit streams independently.
 
+In the working copy, the text of an ALTO line follows its corrected words, because ALTO lines have no text of their own. A PAGE line that encodes its own `TextEquiv` keeps it, in the working copy and in the export.
+
 The original uploaded XML bytes and parsed source document are never mutated.
 
 ## Source-preserving XML export
 
-Corrected XML is produced by parsing a copy of the original XML and patching only explicitly edited targets. Targets are resolved by XML ID first, then by the parser's stable source path.
+Corrected XML is produced by parsing a copy of the original XML and patching only explicitly edited targets. Targets are resolved by the parser's stable source path first. An XML ID is only a fallback, and only when it is unique: a duplicated ID is reported as `EXPORT.TARGET_NOT_FOUND` instead of patching the first match.
+
+The source is decoded with its own encoding (byte-order mark, then XML declaration, then UTF-8). Bytes that do not match that encoding are refused at load time. The corrected file is always written as UTF-8, and its declaration is updated accordingly.
 
 Current serialization support:
 
 - ALTO word text → `String@CONTENT`;
 - ALTO region/line/word bbox → `HPOS/VPOS/WIDTH/HEIGHT`;
-- PAGE word text → existing primary `TextEquiv/Unicode` or `PlainText`;
+- PAGE word text → the displayed `TextEquiv` (lowest `index`), in its `Unicode` or `PlainText`;
 - PAGE bbox edits are **not** serialized, because PAGE geometry is polygonal and a silent rectangle→polygon conversion would be lossy.
 
 Unsupported or unresolved operations are retained as explicit export warnings rather than silently ignored.

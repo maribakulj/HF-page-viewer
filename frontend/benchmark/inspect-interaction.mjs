@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -179,6 +179,185 @@ try {
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("button", { name: "Toggle overlap inspection mode" }).getAttribute("aria-pressed"), "false");
     assert.equal((await label(".is-inspect-target")).length, 0);
+  });
+  const upload = (index, name, mimeType, content) => page.locator('input[type="file"]').nth(index).setInputFiles({ name, mimeType, buffer: Buffer.from(content, "latin1") });
+  const relativeZoom = () => page.locator(".page-overlay").getAttribute("data-render-relative-zoom").then(Number);
+  const sheetPixel = async (x, y) => {
+    const p = await point(x, y);
+    return page.locator(".sheet-canvas").evaluate((canvas, p) => {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = canvas.width / rect.width;
+      return [...canvas.getContext("2d").getImageData((p.x - rect.left) * ratio, (p.y - rect.top) * ratio, 1, 1).data];
+    }, p);
+  };
+  const waitForSheet = () => page.waitForFunction(() => Number(document.querySelector(".page-overlay")?.getAttribute("data-render-relative-zoom")) > 0 && document.querySelector(".sheet-canvas"));
+  const background = (name) => page.getByRole("button", { name, exact: true });
+
+  await scenario("XML opens on a blank sheet without any image", async () => {
+    await page.goto(url);
+    await upload(1, "alone.xml", "application/xml", xml);
+    await waitForSheet();
+    assert.equal(await page.locator(".viewer-frame").getAttribute("data-viewer-source-kind"), "sheet");
+    assert.equal(await background("Scan").isDisabled(), true);
+    assert.deepEqual(await sheetPixel(600, 1200), [255, 255, 255, 255]);
+    assert.notDeepEqual(await sheetPixel(185, 352), [255, 255, 255, 255], "Word boxes are visible at overview zoom");
+    await page.getByRole("button", { name: "Toggle overlap inspection mode" }).click();
+    await click(450, 370); await expectTarget("word w2", true);
+  });
+  await scenario("switching background keeps zoom and hides or dims the scan", async () => {
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await page.waitForFunction(() => Number(document.querySelector(".page-overlay").getAttribute("data-render-relative-zoom")) > 1.39);
+    const before = await relativeZoom();
+    await background("Blank").click();
+    assert.equal(await page.locator(".viewer-frame").getAttribute("data-viewer-source-kind"), "raster");
+    assert.equal((await sheetPixel(600, 600))[3], 255);
+    await background("Faded").click();
+    const veil = (await sheetPixel(600, 600))[3];
+    assert.ok(veil > 0 && veil < 255);
+    assert.equal(await relativeZoom(), before);
+    await background("Scan").click();
+    assert.equal(await page.locator(".sheet-canvas").count(), 0);
+  });
+  await scenario("mm10 coordinates line up with a scan of the same proportions", async () => {
+    const tenths = xml.replace(">pixel<", ">mm10<").replace(/(HPOS|VPOS|WIDTH|HEIGHT)="(\d+)"/g, (_, name, value) => `${name}="${Number(value) / 2}"`);
+    await upload(1, "mm10.xml", "application/xml", tenths);
+    await page.locator(".alignment-strip.alignment-scaled", { hasText: "mm10" }).waitFor();
+    await click(450, 370); await expectTarget("word w2", true);
+    await click(250, 710); await expectTarget("word w3", true);
+  });
+  await scenario("blank sheet shows XML that cannot be aligned with the scan", async () => {
+    await upload(1, "unsized.xml", "application/xml", xml.replace('ID="p1" WIDTH="1200" HEIGHT="1600"', 'ID="p1"'));
+    await page.locator(".alignment-blocked").first().waitFor();
+    assert.equal(await page.locator(".page-overlay").count(), 0);
+    await background("Blank").click();
+    await waitForSheet();
+    assert.equal(await page.locator(".viewer-frame").getAttribute("data-viewer-source-kind"), "sheet");
+  });
+  await scenario("corrected export keeps accents and edits the selected duplicate ID", async () => {
+    const source = xml.replace("<?xml version=\"1.0\"?>", "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>").replace("Alpha", "\u00e9t\u00e9").replace('ID="w2"', 'ID="w1"');
+    await upload(1, "latin1.xml", "application/xml", source);
+    await page.locator('.overlay-line[aria-label*="\u00e9t\u00e9"]').waitFor({ state: "attached" });
+    await click(450, 370); await expectTarget("word w1 \u00b7 Beta", true);
+    await page.getByLabel("Edit selected word").getByRole("textbox").fill("B\u00eata");
+    await page.getByRole("button", { name: "Apply text edit" }).click();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download XML" }).click()]);
+    const exported = await readFile(await download.path(), "utf8");
+    assert.match(exported, /encoding="UTF-8"/);
+    assert.deepEqual(exported.match(/CONTENT="[^"]*"/g), ['CONTENT="\u00e9t\u00e9"', 'CONTENT="B\u00eata"', 'CONTENT="Gamma"']);
+  });
+  const viewBounds = () => page.locator(".page-overlay").boundingBox();
+  const settle = async () => {
+    for (let last = null; ;) {
+      const next = JSON.stringify(await viewBounds());
+      if (next === last) return JSON.parse(next);
+      last = next;
+      await delay(250);
+    }
+  };
+  const editWord = async (value) => {
+    await page.getByLabel("Edit selected word").getByRole("textbox").fill(value);
+    await page.getByRole("button", { name: "Apply text edit" }).click();
+  };
+  const search = () => page.getByLabel("Word search", { exact: true });
+  await scenario("search keeps its place through edits and page changes", async () => {
+    const first = xml.replace(/CONTENT="(Alpha|Beta|Gamma)"/g, 'CONTENT="armes"').match(/<Page [\s\S]*<\/Page>/)[0];
+    const second = first.replace(/ID="(\w+)"/g, 'ID="$1b"');
+    await upload(1, "two-pages.xml", "application/xml", xml.replace(/<Page [\s\S]*<\/Page>/, first + second));
+    await search().getByRole("searchbox").fill("armes");
+    await search().getByText("1 of 6 \u00b7 page 1").waitFor();
+    await page.getByLabel("Next word match").click();
+    await page.getByLabel("Next word match").click();
+    await search().getByText("3 of 6 \u00b7 page 1").waitFor();
+    await expectTarget("word w3 ", true);
+    const before = await settle();
+    await editWord("arm\u00e9es");
+    await search().getByText("5 matches").waitFor();
+    await expectTarget("word w3 \u00b7 arm\u00e9es", true);
+    assert.deepEqual(await settle(), before, "An edit must not move the view");
+    await page.getByLabel("Next word match").click();
+    await search().getByText("3 of 5 \u00b7 page 2").waitFor();
+    await page.getByLabel("XML page").selectOption("0");
+    await delay(400);
+    assert.equal(await page.getByLabel("XML page").inputValue(), "0", "An active search must not pull the page back");
+  });
+  await scenario("the view moves only on request", async () => {
+    await page.getByRole("button", { name: "Toggle overlap inspection mode" }).click();
+    await search().getByRole("searchbox").fill("Gamma");
+    await expectTarget("word w3 ", true);
+    const focused = await settle();
+    await page.getByRole("button", { name: "Fit page", exact: true }).click();
+    const fitted = await settle();
+    assert.ok(focused.width > fitted.width * 1.2, "Search zooms to its match");
+    const box = page.getByLabel("Edit selected bounding box");
+    await box.getByLabel("X", { exact: true }).fill("190");
+    await box.getByRole("button", { name: /apply/i }).click();
+    await page.getByText("Working copy \u00b7 1 edit").waitFor();
+    assert.deepEqual(await settle(), fitted, "A geometry edit must not move the view");
+    await page.getByLabel("Next word match").click();
+    assert.ok((await settle()).width > fitted.width * 1.2, "Asking again for the same word recentres it");
+  });
+  const markAt = async (x, y) => {
+    const p = await point(x, y);
+    return page.locator(".marks-canvas").evaluate((canvas, p) => {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = canvas.width / rect.width;
+      return [...canvas.getContext("2d").getImageData((p.x - rect.left) * ratio, (p.y - rect.top) * ratio, 1, 1).data];
+    }, p);
+  };
+  await scenario("findings are triaged by rule, marked on the page and stepped through", async () => {
+    const unsure = xml.replace('CONTENT="Beta"', 'CONTENT="Beta" WC="0.2"').replace('CONTENT="Gamma"', 'CONTENT="Gamma" WC="0.3"').replace('CONTENT="Alpha" HPOS="180"', 'CONTENT="Alpha" HPOS="300"');
+    await upload(1, "defects.xml", "application/xml", unsure);
+    await page.locator('.overlay-line[aria-label*="Alpha"]').waitFor({ state: "attached" });
+    await page.getByRole("button", { name: /^Validation \d/ }).click();
+    await page.getByRole("button", { name: /OCR\.WORD_OVERLAP 1$/ }).waitFor();
+    await page.getByRole("button", { name: /OCR\.LOW_CONFIDENCE 2$/ }).click();
+    await page.locator('.marks-canvas[data-marks="2"]').waitFor();
+    await settle();
+    const [r, , b, alpha] = await markAt(500, 385);
+    assert.ok(alpha > 0 && b > r, "Information marks are blue");
+    assert.equal((await markAt(600, 1200))[3], 0);
+    await page.getByRole("button", { name: "Next in OCR.LOW_CONFIDENCE" }).click();
+    await expectTarget("word w2 ", true);
+    await page.getByRole("button", { name: "Next in OCR.LOW_CONFIDENCE" }).click();
+    await expectTarget("word w3 ", true);
+    await page.getByText("2 of 2", { exact: true }).waitFor();
+    await page.getByRole("group", { name: "Severities shown" }).getByRole("button", { name: /info/ }).click();
+    assert.equal(await page.getByRole("button", { name: /OCR\.LOW_CONFIDENCE/ }).count(), 0);
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
+    // Marks leave with their panel.
+    await page.locator(".marks-canvas").waitFor({ state: "detached" });
+  });
+  await scenario("a schema error leads to its element", async () => {
+    const strict = xml.replace("ns-v3#\">", "ns-v4#\" SCHEMAVERSION=\"4.4\">").replace('ID="w3" CONTENT="Gamma"', 'ID="w3"').replace('ID="p1"', 'ID="p1" PHYSICAL_IMG_NR="1"');
+    await upload(1, "schema.xml", "application/xml", strict);
+    await page.getByRole("button", { name: /^Validation \d/ }).click();
+    await page.getByRole("button", { name: /XML\.SCHEMA_INVALID/ }).click();
+    await page.getByRole("button", { name: "Next in XML.SCHEMA_INVALID" }).click();
+    await expectTarget("word w3", true);
+    await upload(1, "schema-valid.xml", "application/xml", strict.replace('ID="w3"', 'ID="w3" CONTENT="Gamma"'));
+    await page.getByText("XSD valid · ALTO 4.4").waitFor();
+  });
+  await scenario("two OCR results of one page are compared by position", async () => {
+    const other = `<?xml version="1.0"?><PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"><Page imageWidth="2400" imageHeight="3200"><TextRegion id="r"><TextLine id="l">${[
+      ["AI", 360, 130], ["pha", 492, 148], ["Beta", 760, 280], ["Delta", 1400, 280],
+    ].map(([text, x, width], index) => `<Word id="c${index}"><Coords points="${x},700 ${x + width},700 ${x + width},780 ${x},780"/><TextEquiv><Unicode>${text}</Unicode></TextEquiv></Word>`).join("")}</TextLine></TextRegion></Page></PcGts>`;
+    await upload(2, "other.xml", "application/xml", other);
+    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    const kinds = page.getByRole("group", { name: "Differences shown" });
+    for (const name of ["1different", "1missing", "1added", "0cut differently"]) await kinds.getByRole("button", { name: new RegExp(name.replace(/(\d)/, "$1\\s*")) }).waitFor();
+    await page.getByText("1 of 4 words are identical").waitFor();
+    await page.locator('.marks-canvas[data-marks="3"]').waitFor();
+    const next = page.getByRole("button", { name: "Next in differences" });
+    await next.click();
+    await expectTarget("word w1 ", true);
+    assert.match(await page.locator(".review-row.is-active").innerText(), /Alpha[\s\S]*AI pha/);
+    const before = await settle();
+    await next.click();
+    assert.match(await page.locator(".review-row.is-active").innerText(), /added\s+Delta/);
+    assert.notDeepEqual(await settle(), before, "An element absent from the loaded XML is still shown");
+    await page.getByRole("button", { name: "Remove comparison" }).click();
+    await page.getByText("Load an XML file, then a second reading").waitFor();
+    await page.locator(".marks-canvas").waitFor({ state: "detached" });
   });
   assert.deepEqual(errors, [], "No uncaught browser exceptions");
   await writeFile(resolve(output, "results.json"), JSON.stringify(results, null, 2));

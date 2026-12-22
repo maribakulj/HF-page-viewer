@@ -23,8 +23,16 @@ overlays are an avoidable tax.
 - A proportional derivative image is rendered with explicit coordinate scaling and a visible
   notice.
 - An aspect-ratio mismatch remains renderable for diagnosis but is displayed as unreliable.
-- `mm10` and `inch1200` ALTO coordinates are blocked until a trustworthy resolution conversion is
-  available. Guessing DPI would be convenient in exactly the wrong way.
+- `mm10`, `inch1200` and undeclared units are scaled from the page size: the page and the scan are
+  the same rectangle, so no DPI has to be guessed. The implied resolution is displayed as a check.
+  This assumes an uncropped scan; different proportions trigger the same warning as pixel pages.
+- Only a page without usable dimensions cannot be drawn over its scan.
+
+## View movement
+
+The view moves when the user searches, steps to another match, picks a node in the structure tree or
+a finding, or presses Locate. Edits, page changes and layer switches leave it in place. When an edit
+removes the active search match, next and previous continue from the place it left.
 
 ## Selection and structure
 

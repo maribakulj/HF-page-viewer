@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 
 import { resolveSchema } from "./schemaRegistry";
 import type { SchemaDescriptor } from "./schemaRegistry";
+import { parseDocumentString } from "./documentParser";
+import { validateDocument } from "./validation";
+import { combineValidationReport } from "./xsdFindings";
 import { validateXmlWithXsd } from "./xsdValidationCore";
 
 const encoder = new TextEncoder();
@@ -85,6 +88,24 @@ describe("pinned official schemas", () => {
     const result = validate(ALTO_44.replace(' CONTENT="Bonjour"', ""), ALTO_DESCRIPTOR);
     expect(result.status).toBe("invalid");
     expect(result.diagnostics.some((item) => /CONTENT/i.test(item.message))).toBe(true);
+  });
+
+  it("links schema errors to the element the viewer knows", () => {
+    const words = `<String ID="ok" CONTENT="a" HPOS="1" VPOS="1" WIDTH="1" HEIGHT="1"/><SP BAD="1"/><String ID="faulty" HPOS="1" VPOS="1" WIDTH="1" HEIGHT="1"/></TextLine>`;
+    const targets = (xml: string, descriptor: SchemaDescriptor, id: string) => {
+      const result = validate(xml, descriptor);
+      if (result.status !== "invalid") throw new Error(`Expected an invalid document, got ${result.status}`);
+      const document = parseDocumentString(xml);
+      return combineValidationReport(validateDocument(document), { ...result, schemaId: id, schemaLabel: id }, document)
+        .findings.filter((finding) => finding.rule_id === "XML.SCHEMA_INVALID").map(({ target }) => [target.page_index, target.element_id, target.source_path]);
+    };
+    const line = "/alto/Layout/Page/PrintSpace/TextBlock/TextLine";
+    expect(targets(ALTO_44.replace("</TextLine>", words), ALTO_DESCRIPTOR, "alto-4.4")).toEqual([
+      [0, "l1", `${line}/SP`],
+      [0, "faulty", `${line}/String[3]`],
+    ]);
+    const region = "/PcGts/Page/TextRegion/TextLine/Word";
+    expect(targets(PAGE_2019.replace('<Word id="w1">', '<Word id="w1" bad="1">'), PAGE_DESCRIPTOR, "page")).toEqual([[0, "w1", region]]);
   });
 
   it("accepts representative PAGE XML 2019-07-15", () => {

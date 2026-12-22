@@ -7,6 +7,7 @@ import { fingerprintText } from "./fileFingerprint";
 import type { FileFingerprint } from "./fileFingerprint";
 import type { PageDocumentDTO } from "./types";
 import type { WordTextEdit } from "./wordEdits";
+import { readXmlFile } from "./xmlEncoding";
 import { validateFileWithPinnedXsd } from "./xsdValidationClient";
 import type { BrowserXsdValidation } from "./xsdValidationProtocol";
 
@@ -48,7 +49,7 @@ export function useCorrectedXmlExport(args: {
     setState((current) => ({ ...current, building: true, error: null, xsdValidation: { status: "idle" } }));
     const filename = correctedXmlFilename(args.sourceFile.name);
 
-    args.sourceFile.text()
+    readXmlFile(args.sourceFile)
       .then(async (sourceXml) => {
         const result = buildCorrectedXml({
           sourceXml,

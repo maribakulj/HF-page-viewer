@@ -1,8 +1,10 @@
 import { DOMParser, XMLSerializer, onErrorStopParsing, type Document as XmlDocument, type Element as XmlElement } from "@xmldom/xmldom";
 
+import { primaryTextNode } from "./pageTextEquiv";
 import type { BBoxEdit } from "./bboxEdits";
 import type { PageDocumentDTO } from "./types";
 import type { WordTextEdit } from "./wordEdits";
+import { declareUtf8 } from "./xmlEncoding";
 
 export type CorrectedXmlWarning = {
   code:
@@ -51,9 +53,11 @@ function allElements(document: XmlDocument): XmlElement[] {
 
 function resolveById(document: XmlDocument, elementId: string): XmlElement | null {
   if (!elementId || elementId.startsWith("anon:")) return null;
-  return allElements(document).find((element) => (
+  const matches = allElements(document).filter((element) => (
     element.getAttribute("ID") === elementId || element.getAttribute("id") === elementId
-  )) ?? null;
+  ));
+  // A duplicated ID is ambiguous: report the edit as unresolved rather than patch a guess.
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function resolveByPath(document: XmlDocument, path: string | null): XmlElement | null {
@@ -78,12 +82,9 @@ function resolveByPath(document: XmlDocument, path: string | null): XmlElement |
   return current;
 }
 
+/** The path comes from the same source XML and is unique; IDs may be duplicated in faulty files. */
 function resolveTarget(document: XmlDocument, elementId: string, sourcePath: string | null): XmlElement | null {
-  return resolveById(document, elementId) ?? resolveByPath(document, sourcePath);
-}
-
-function firstChild(element: XmlElement, name: string): XmlElement | null {
-  return childElements(element).find((child) => localName(child) === name) ?? null;
+  return resolveByPath(document, sourcePath) ?? resolveById(document, elementId);
 }
 
 function patchAltoWordText(target: XmlElement, edit: WordTextEdit): CorrectedXmlWarning | null {
@@ -98,8 +99,7 @@ function patchPageWordText(target: XmlElement, edit: WordTextEdit): CorrectedXml
   if (localName(target) !== "Word") {
     return { code: "EXPORT.TARGET_KIND_MISMATCH", message: `Expected PAGE Word for ${edit.target_key}, found ${localName(target)}.`, target_key: edit.target_key };
   }
-  const textEquiv = firstChild(target, "TextEquiv");
-  const textNode = textEquiv ? firstChild(textEquiv, "Unicode") ?? firstChild(textEquiv, "PlainText") : null;
+  const textNode = primaryTextNode(target);
   if (!textNode) {
     return { code: "EXPORT.PAGE_TEXT_TARGET_MISSING", message: `PAGE Word ${edit.element_id} has no existing primary TextEquiv/Unicode or PlainText node to patch safely.`, target_key: edit.target_key };
   }
@@ -158,7 +158,7 @@ export function buildCorrectedXml(args: {
   }
 
   return {
-    xml: new XMLSerializer().serializeToString(parsed),
+    xml: declareUtf8(new XMLSerializer().serializeToString(parsed)),
     applied_word_text_edits: appliedWordTextEdits,
     applied_bbox_edits: appliedBBoxEdits,
     skipped_edits: warnings.length,

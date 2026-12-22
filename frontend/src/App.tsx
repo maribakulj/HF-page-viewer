@@ -4,17 +4,26 @@ import { applyAdditionalValidation } from "./additionalValidation";
 import { parseDocumentFile } from "./api";
 import { applyBBoxEdits, createBBoxEdit } from "./bboxEdits";
 import type { BBoxEdit } from "./bboxEdits";
+import { createBlankSheet } from "./blankSheet";
+import type { PageBackground } from "./blankSheet";
+import { BackgroundControl } from "./components/BackgroundControl";
 import { BBoxEditPanel } from "./components/BBoxEditPanel";
 import { CorrectedXmlPanel } from "./components/CorrectedXmlPanel";
 import { FileDrop } from "./components/FileDrop";
 import { IiifSourcePanel } from "./components/IiifSourcePanel";
+import type { ComparisonSource } from "./components/ComparePanel";
 import { Inspector } from "./components/Inspector";
 import { LayerControls } from "./components/LayerControls";
 import { PageViewer } from "./components/PageViewer";
+import type { FocusRequest } from "./components/PageViewer";
 import { QcReportPanel } from "./components/QcReportPanel";
 import { WordSearch } from "./components/WordSearch";
 import { WordTextEditPanel } from "./components/WordTextEditPanel";
 import { applyIiifValidation } from "./iiifValidation";
+import { cursorIndex, stepCursor } from "./listCursor";
+import type { ListCursor } from "./listCursor";
+import type { ComparisonGroup } from "./ocrComparison";
+import type { PageMark } from "./pageMarks";
 import { assessAlignment, countPageElements, flattenPage } from "./pageModel";
 import { buildQcReport } from "./qcReport";
 import { resolveSchema } from "./schemaRegistry";
@@ -26,7 +35,8 @@ import { useLocalImage } from "./useLocalImage";
 import { validateDocument } from "./validation";
 import type { ValidationFinding } from "./validation";
 import { compareValidationReports } from "./validationComparison";
-import { searchDocumentWords, wrapSearchIndex } from "./wordSearch";
+import { searchDocumentWords } from "./wordSearch";
+import type { WordSearchMatch } from "./wordSearch";
 import { applyWordTextEdits, createWordTextEdit } from "./wordEdits";
 import type { WordTextEdit } from "./wordEdits";
 import { combineValidationReport } from "./xsdFindings";
@@ -42,6 +52,10 @@ function formatName(document: PageDocumentDTO): string {
 export default function App() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [xmlFile, setXmlFile] = useState<File | null>(null);
+  const [comparisonFile, setComparisonFile] = useState<File | null>(null);
+  const [comparison, setComparison] = useState<ComparisonSource | null>(null);
+  const [comparisonError, setComparisonError] = useState<string | null>(null);
+  const [marks, setMarks] = useState<PageMark[]>([]);
   const [document, setDocument] = useState<PageDocumentDTO | null>(null);
   const [wordEdits, setWordEdits] = useState<WordTextEdit[]>([]);
   const [bboxEdits, setBBoxEdits] = useState<BBoxEdit[]>([]);
@@ -50,10 +64,11 @@ export default function App() {
   const [xsdValidation, setXsdValidation] = useState<BrowserXsdValidation>({ status: "idle" });
   const [pageIndex, setPageIndex] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [focus, setFocus] = useState<FocusRequest | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const [searchCursor, setSearchCursor] = useState<ListCursor>(null);
   const [layers, setLayers] = useState<LayerState>(defaultLayers);
+  const [pageBackground, setPageBackground] = useState<PageBackground>("scan");
   const [preferredImageSource, setPreferredImageSource] = useState<"local" | "iiif">("local");
   const { image, error: imageError } = useLocalImage(imageFile);
   const xmlFingerprint = useFileFingerprint(xmlFile);
@@ -67,9 +82,9 @@ export default function App() {
     setParseError(null);
     setXsdValidation({ status: "idle" });
     setSelectedKey(null);
-    setFocusKey(null);
+    setFocus(null);
     setSearchQuery("");
-    setActiveSearchIndex(0);
+    setSearchCursor(null);
     setPageIndex(0);
     if (!xmlFile) return;
     const controller = new AbortController();
@@ -80,6 +95,17 @@ export default function App() {
       .finally(() => { if (!controller.signal.aborted) setParsing(false); });
     return () => controller.abort();
   }, [xmlFile]);
+
+  useEffect(() => {
+    setComparison(null);
+    setComparisonError(null);
+    if (!comparisonFile) return;
+    const controller = new AbortController();
+    parseDocumentFile(comparisonFile, controller.signal)
+      .then((parsed) => { if (!controller.signal.aborted) setComparison({ name: comparisonFile.name, document: parsed }); })
+      .catch((error: unknown) => { if (!controller.signal.aborted) setComparisonError(error instanceof Error ? error.message : "XML parsing failed."); });
+    return () => controller.abort();
+  }, [comparisonFile]);
 
   useEffect(() => {
     if (!xmlFile || !document) { setXsdValidation({ status: "idle" }); return; }
@@ -102,7 +128,6 @@ export default function App() {
     return applyBBoxEdits(applyWordTextEdits(document, wordEdits), bboxEdits);
   }, [bboxEdits, document, wordEdits]);
 
-  useEffect(() => { setActiveSearchIndex(0); }, [workingDocument, searchQuery]);
   useEffect(() => { if (image) setPreferredImageSource("local"); }, [image]);
   useEffect(() => { if (!image && iiif.resolved?.image) setPreferredImageSource("iiif"); }, [iiif.resolved?.image, image]);
 
@@ -114,18 +139,18 @@ export default function App() {
   const counts = useMemo(() => (page ? countPageElements(page) : null), [page]);
   const selected = useMemo(() => nodes.find((node) => node.key === selectedKey) ?? null, [nodes, selectedKey]);
   const alignment = useMemo(() => assessAlignment(page, activeImage), [activeImage, page]);
+  // The sheet replaces the viewer image only when there is none, or when it cannot be aligned.
+  // Otherwise it is painted over the open image, so switching background keeps zoom and position.
+  const needsSheet = !activeImage || (pageBackground === "blank" && !alignment.canRender);
+  const sheet = useMemo(() => needsSheet ? createBlankSheet(page, nodes) : null, [needsSheet, nodes, page]);
+  const viewerSource = sheet ?? (activeImage ? { image: activeImage, page, alignment } : null);
+  const viewerBackground: PageBackground = sheet ? "blank" : pageBackground;
   const searchMatches = useMemo(() => workingDocument ? searchDocumentWords(workingDocument, searchQuery) : [], [workingDocument, searchQuery]);
-  const normalizedSearchIndex = wrapSearchIndex(activeSearchIndex, searchMatches.length);
-  const activeSearchMatch = searchMatches[normalizedSearchIndex] ?? null;
+  const searchKeys = useMemo(() => searchMatches.map((match) => match.nodeKey), [searchMatches]);
+  const searchIndex = cursorIndex(searchKeys, searchCursor);
+  const activeSearchMatch = searchIndex == null ? null : searchMatches[searchIndex];
   const searchHighlightKeys = useMemo(() => new Set(searchMatches.filter((match) => match.pageIndex === pageIndex).map((match) => match.nodeKey)), [pageIndex, searchMatches]);
   const activeSearchKey = activeSearchMatch?.pageIndex === pageIndex ? activeSearchMatch.nodeKey : null;
-
-  useEffect(() => {
-    if (!activeSearchMatch) return;
-    if (activeSearchMatch.pageIndex !== pageIndex) setPageIndex(activeSearchMatch.pageIndex);
-    setSelectedKey(activeSearchMatch.nodeKey);
-    setFocusKey(activeSearchMatch.nodeKey);
-  }, [activeSearchMatch, pageIndex]);
 
   const sourceSemanticValidationReport = useMemo(() => document ? applyAdditionalValidation(
     validateDocument(document, { image, imagePageIndex: image ? pageIndex : null }), document,
@@ -147,7 +172,7 @@ export default function App() {
     [sourceComparisonReport, workingComparisonReport],
   );
 
-  const schemaValidationReport = useMemo(() => semanticValidationReport ? combineValidationReport(semanticValidationReport, xsdValidation) : null, [semanticValidationReport, xsdValidation]);
+  const schemaValidationReport = useMemo(() => semanticValidationReport && workingDocument ? combineValidationReport(semanticValidationReport, xsdValidation, workingDocument) : null, [semanticValidationReport, workingDocument, xsdValidation]);
   const validationReport = useMemo(() => workingDocument && schemaValidationReport ? applyIiifValidation(
     schemaValidationReport, workingDocument, pageIndex, iiif.inspection, iiif.selection, iiif.resolvedService,
   ) : schemaValidationReport, [workingDocument, iiif.inspection, iiif.resolvedService, iiif.selection, pageIndex, schemaValidationReport]);
@@ -171,16 +196,29 @@ export default function App() {
   const selectValidationFinding = (finding: ValidationFinding): void => {
     const findingPage = finding.target.page_index;
     if (findingPage != null && findingPage >= 0 && findingPage < (workingDocument?.pages.length ?? 0)) setPageIndex(findingPage);
-    if (finding.target.node_key) {
-      setSelectedKey(finding.target.node_key);
-      setFocusKey(finding.target.node_key);
-    }
+    if (finding.target.node_key) selectAndFocus(finding.target.node_key);
   };
   const selectAndFocus = (key: string): void => {
     setSelectedKey(key);
-    setFocusKey(key);
+    setFocus({ key });
   };
-  const moveSearch = (delta: number): void => { if (searchMatches.length) setActiveSearchIndex((current) => wrapSearchIndex(current + delta, searchMatches.length)); };
+  const focusComparison = (group: ComparisonGroup): void => {
+    setSelectedKey(group.nodeKeys[0] ?? null);
+    setFocus({ key: group.nodeKeys[0] ?? null, area: group.extent });
+  };
+  // Only an explicit search action moves the view: edits and page changes must not.
+  const goToMatch = (matches: WordSearchMatch[], index: number): void => {
+    const match = matches[index];
+    setSearchCursor(match ? { key: match.nodeKey, index } : null);
+    if (!match) return;
+    setPageIndex(match.pageIndex);
+    selectAndFocus(match.nodeKey);
+  };
+  const changeSearchQuery = (query: string): void => {
+    setSearchQuery(query);
+    goToMatch(workingDocument ? searchDocumentWords(workingDocument, query) : [], 0);
+  };
+  const moveSearch = (step: 1 | -1): void => goToMatch(searchMatches, stepCursor(searchKeys, searchCursor, step));
   const commitWordEdit = (value: string): void => {
     if (!selected || selected.kind !== "word") return;
     const edit = createWordTextEdit({ targetKey: selected.key, pageIndex, elementId: selected.elementId, sourcePath: selected.sourceRef?.path ?? null, before: selected.text ?? "", after: value });
@@ -220,13 +258,19 @@ export default function App() {
           <div><h2>Sources</h2><p className="panel-intro">Local image/XML stay in your browser. IIIF metadata is fetched directly by your browser when you provide a public URL.</p></div>
           <FileDrop title="Page image" description="JPEG, PNG, WebP, TIFF if your browser supports it" accept="image/*" file={imageFile} onFile={setImageFile} />
           <FileDrop title="OCR/layout XML" description="ALTO v2–v4 or PAGE XML" accept=".xml,application/xml,text/xml" file={xmlFile} onFile={setXmlFile} />
+          <div className="comparison-source">
+            <FileDrop title="Comparison XML" description="Optional: another OCR of the same page" accept=".xml,application/xml,text/xml" file={comparisonFile} onFile={setComparisonFile} />
+            {comparisonFile && <button type="button" className="source-image-switch" onClick={() => setComparisonFile(null)}>Remove comparison</button>}
+            {comparisonError && <p className="inline-error">{comparisonError}</p>}
+          </div>
           <IiifSourcePanel state={iiif} active={iiifActive} onInputChange={setIiifInput} onLoad={() => { void loadIiif(); }} onClear={() => { clearIiif(); if (image) setPreferredImageSource("local"); }} onCanvasChange={selectIiifCanvas} onImageChange={selectIiifImage} onUseViewer={() => setPreferredImageSource("iiif")} />
           {image && iiifImage && iiifActive && <button type="button" className="source-image-switch" onClick={() => setPreferredImageSource("local")}>Use local image in viewer</button>}
           {parsing && <p className="inline-state">Parsing XML locally…</p>}
           {parseError && <p className="inline-error">{parseError}</p>}
           {imageError && <p className="inline-error">{imageError}</p>}
           {workingDocument && workingDocument.pages.length > 1 && <label className="field-label">XML page<select value={pageIndex} onChange={(event) => setPageIndex(Number(event.target.value))}>{workingDocument.pages.map((candidate, index) => <option key={candidate.source_ref?.path ?? candidate.element_id} value={index}>{index + 1} · {candidate.element_id}</option>)}</select></label>}
-          <WordSearch query={searchQuery} disabled={!workingDocument} matchCount={searchMatches.length} activeIndex={normalizedSearchIndex} activePageIndex={activeSearchMatch?.pageIndex ?? null} onQueryChange={setSearchQuery} onPrevious={() => moveSearch(-1)} onNext={() => moveSearch(1)} />
+          {page && <BackgroundControl background={viewerBackground} imageAvailable={Boolean(activeImage)} onChange={setPageBackground} />}
+          <WordSearch query={searchQuery} disabled={!workingDocument} matchCount={searchMatches.length} activeIndex={searchIndex} activePageIndex={activeSearchMatch?.pageIndex ?? null} onQueryChange={changeSearchQuery} onPrevious={() => moveSearch(-1)} onNext={() => moveSearch(1)} />
           <WordTextEditPanel selected={selected} editCount={wordEdits.length} onCommit={commitWordEdit} onUndo={() => setWordEdits((current) => current.slice(0, -1))} onReset={() => setWordEdits([])} />
           <BBoxEditPanel selected={selected} editCount={bboxEdits.length} onCommit={commitBBoxEdit} onUndo={() => setBBoxEdits((current) => current.slice(0, -1))} onReset={() => setBBoxEdits([])} />
           <LayerControls layers={layers} onChange={setLayers} />
@@ -235,9 +279,9 @@ export default function App() {
           <div className="source-summary"><span>{activeImage ? `${activeImage.width} × ${activeImage.height}px · ${iiifActive ? "IIIF" : "local"}` : "No viewer image"}</span><span>{page ? `${page.width ?? "?"} × ${page.height ?? "?"} ${page.measurement_unit}` : "No XML page"}</span></div>
         </aside>
         <section className="viewer-column">
-          {activeImage ? <><div className={`alignment-strip alignment-${alignment.kind}`}>{alignment.message}</div><PageViewer image={activeImage} page={page} nodes={nodes} layers={layers} selectedKey={selectedKey} highlightedKeys={searchHighlightKeys} searchActiveKey={activeSearchKey} focusKey={focusKey} alignment={alignment} onSelect={setSelectedKey} /></> : <div className="viewer-empty"><div><p className="eyebrow">Browser-side workflow</p><h2>Load a page image or IIIF source</h2><p>Local files stay in your browser. Public IIIF resources are fetched directly from their provider without an application proxy.</p></div></div>}
+          {viewerSource ? <><div className={`alignment-strip alignment-${viewerSource.alignment.kind}`}>{viewerSource.alignment.message}</div><PageViewer image={viewerSource.image} page={viewerSource.page} background={viewerBackground} marks={marks} nodes={nodes} layers={layers} selectedKey={selectedKey} highlightedKeys={searchHighlightKeys} searchActiveKey={activeSearchKey} focus={focus} alignment={viewerSource.alignment} onSelect={setSelectedKey} /></> : <div className="viewer-empty"><div><p className="eyebrow">Browser-side workflow</p><h2>Load a page image, an IIIF source or an XML file</h2><p>An ALTO or PAGE XML file opens on a blank sheet, even without its image. Local files stay in your browser. Public IIIF resources are fetched directly from their provider without an application proxy.</p></div></div>}
         </section>
-        <Inspector document={workingDocument} page={page} image={activeImage} counts={counts} selected={selected} selectedKey={selectedKey} alignment={alignment} validationReport={validationReport} xsdValidation={xsdValidation} onSelect={selectAndFocus} onValidationSelect={selectValidationFinding} />
+        <Inspector document={workingDocument} page={page} image={activeImage} counts={counts} selected={selected} selectedKey={selectedKey} alignment={alignment} validationReport={validationReport} xsdValidation={xsdValidation} nodes={nodes} pageIndex={pageIndex} comparison={comparison} onSelect={selectAndFocus} onValidationSelect={selectValidationFinding} onComparisonFocus={focusComparison} onMarksChange={setMarks} />
       </section>
     </main>
   );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PageDocumentDTO, WordDTO } from "./types";
-import { searchDocumentWords, wrapSearchIndex } from "./wordSearch";
+import { searchDocumentWords } from "./wordSearch";
 
 function word(id: string, text: string, alternatives: string[] = []): WordDTO {
   return {
@@ -110,11 +110,5 @@ describe("word search", () => {
   it("returns no matches for punctuation-only or blank queries", () => {
     expect(searchDocumentWords(document, "   ")).toEqual([]);
     expect(searchDocumentWords(document, "…")).toEqual([]);
-  });
-
-  it("wraps previous/next navigation", () => {
-    expect(wrapSearchIndex(2, 2)).toBe(0);
-    expect(wrapSearchIndex(-1, 2)).toBe(1);
-    expect(wrapSearchIndex(4, 0)).toBe(0);
   });
 });

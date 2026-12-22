@@ -111,4 +111,38 @@ describe("buildCorrectedXml", () => {
     expect(result.xml).toContain('points="30,20 110,20 110,60 30,60"');
     expect(result.xml).toContain("<Creator>keep-me</Creator>");
   });
+
+  describe("duplicate XML IDs", () => {
+    const xml = `<?xml version="1.0" encoding="ISO-8859-1"?><alto xmlns="http://www.loc.gov/standards/alto/ns-v4#"><TextLine><String ID="w" CONTENT="première"/><String ID="w" CONTENT="second"/></TextLine></alto>`;
+    const edit = { kind: "word_text" as const, target_key: "word:w", page_index: 0, element_id: "w", before: "second", after: "corrigé" };
+
+    it("patches the element that was selected, not the first one sharing its ID", () => {
+      const result = buildCorrectedXml({
+        sourceXml: xml,
+        document: altoDocument,
+        wordTextEdits: [{ ...edit, source_path: "/alto/TextLine/String[2]" }],
+        bboxEdits: [],
+      });
+      expect(result.xml.match(/CONTENT="[^"]*"/g)).toEqual(['CONTENT="première"', 'CONTENT="corrigé"']);
+      expect(result.xml).toContain('encoding="UTF-8"');
+    });
+
+    it("skips the edit with a warning when only the ambiguous ID is available", () => {
+      const result = buildCorrectedXml({ sourceXml: xml, document: altoDocument, wordTextEdits: [{ ...edit, source_path: null }], bboxEdits: [] });
+      expect(result.applied_word_text_edits).toBe(0);
+      expect(result.warnings[0]?.code).toBe("EXPORT.TARGET_NOT_FOUND");
+      expect(result.xml).not.toContain("corrigé");
+    });
+  });
+
+  it("patches the PAGE reading with the lowest index, which is the one displayed", () => {
+    const xml = `<PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"><Page imageWidth="10" imageHeight="10"><TextRegion id="r"><TextLine id="l"><Word id="w1"><TextEquiv index="1"><Unicode>second</Unicode></TextEquiv><TextEquiv index="0"><Unicode>first</Unicode></TextEquiv></Word></TextLine></TextRegion></Page></PcGts>`;
+    const result = buildCorrectedXml({
+      sourceXml: xml,
+      document: pageDocument,
+      wordTextEdits: [{ kind: "word_text", target_key: "word:w1", page_index: 0, element_id: "w1", source_path: "/PcGts/Page/TextRegion/TextLine/Word", before: "first", after: "fixed" }],
+      bboxEdits: [],
+    });
+    expect(result.xml).toContain('<TextEquiv index="1"><Unicode>second</Unicode></TextEquiv><TextEquiv index="0"><Unicode>fixed</Unicode></TextEquiv>');
+  });
 });

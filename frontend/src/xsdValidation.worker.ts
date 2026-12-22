@@ -1,6 +1,5 @@
 /// <reference lib="webworker" />
 
-import { validateXmlWithXsd } from "./xsdValidationCore";
 import type { XsdWorkerRequest, XsdWorkerResponse } from "./xsdValidationProtocol";
 
 const context = self as DedicatedWorkerGlobalScope;
@@ -23,6 +22,9 @@ async function fetchSameOrigin(url: string): Promise<Uint8Array> {
 context.addEventListener("message", async (event: MessageEvent<XsdWorkerRequest>) => {
   const request = event.data;
   try {
+    // libxml2-wasm starts with a top-level await. Imported statically, it would delay this listener
+    // until after the request has been delivered, and the request would be lost.
+    const { validateXmlWithXsd } = await import("./xsdValidationCore");
     const entrySchema = await fetchSameOrigin(request.entryAssetUrl);
     const resourcePairs = await Promise.all(request.resources.map(async (resource) => [
       resource.virtualUrl,

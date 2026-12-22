@@ -9,7 +9,7 @@ export type FocusImageRect = {
 };
 
 export function focusImageRectForNode(
-  node: OverlayNode | null,
+  node: Pick<OverlayNode, "geometry"> | null,
   page: PageDTO,
   imageWidth: number,
   imageHeight: number,

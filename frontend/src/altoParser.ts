@@ -1,5 +1,6 @@
 import { DOMParser, onErrorStopParsing, type Element as XmlElement } from "@xmldom/xmldom";
 
+import { reconstructedLineText } from "./lineText";
 import type {
   BBoxDTO,
   GeometryDTO,
@@ -38,6 +39,15 @@ const BLOCK_TYPES: Record<string, string> = {
 };
 
 class AltoParseError extends Error {}
+
+const BNF_ALTO_NAMESPACE = "http://bibnum.bnf.fr/ns/alto_prod";
+
+/** Official Library of Congress namespaces, plus the variants found in digitisation output. */
+export function altoNamespace(namespace: string | null): { official: boolean; major: string | null } | null {
+  const official = namespace?.match(/\/alto\/ns-v([234])#?$/i);
+  if (official) return { official: true, major: official[1] };
+  return !namespace || namespace === BNF_ALTO_NAMESPACE ? { official: false, major: null } : null;
+}
 
 type PendingRef = { relation: string; target: string; source_ref: SourceRefDTO };
 type ParseContext = {
@@ -232,19 +242,21 @@ function parseWord(element: XmlElement, context: ParseContext): WordDTO {
 }
 
 function parseLine(element: XmlElement, context: ParseContext): TextLineDTO {
-  let reconstructed = "";
+  const separators = [""];
   for (const child of childElements(element)) {
     const name = localName(child);
-    if (name === "String") reconstructed += child.getAttribute("CONTENT") ?? "";
-    else if (name === "SP") reconstructed += " ";
-    else if (name === "HYP") reconstructed += child.getAttribute("CONTENT") ?? "-";
+    if (name === "String") separators.push("");
+    else if (name === "SP") separators[separators.length - 1] += " ";
+    else if (name === "HYP") separators[separators.length - 1] += child.getAttribute("CONTENT") ?? "-";
   }
+  const words = children(element, "String").map((child) => parseWord(child, context));
   return {
     element_id: elementId(element, context),
     geometry: geometry(element, context),
     baseline: baseline(element, context),
-    text_alternatives: reconstructed ? [{ text: reconstructed, confidence: null, kind: "reconstructed" }] : [],
-    words: children(element, "String").map((child) => parseWord(child, context)),
+    text_alternatives: reconstructedLineText(words, separators),
+    words,
+    separators,
     source_ref: sourceRef(element, context),
   };
 }
@@ -276,17 +288,23 @@ function parseRegion(element: XmlElement, context: ParseContext): RegionDTO {
 function parseReadingOrderGroup(element: XmlElement, context: ParseContext): ReadingOrderGroupDTO {
   const refs: string[] = [];
   const groups: ReadingOrderGroupDTO[] = [];
+  const sequence: Array<string | ReadingOrderGroupDTO> = [];
   for (const child of childElements(element)) {
     const name = localName(child);
     if (name === "ElementRef") {
       const target = child.getAttribute("IDREF");
       if (target) {
         refs.push(target);
+        sequence.push(target);
         context.references.push({ relation: "reading_order", target, source_ref: sourceRef(child, context) });
       } else notice(context, "alto.missing_reference", "Reading-order ElementRef has no IDREF attribute", child);
-    } else if (name === "OrderedGroup" || name === "UnorderedGroup") groups.push(parseReadingOrderGroup(child, context));
+    } else if (name === "OrderedGroup" || name === "UnorderedGroup") {
+      const group = parseReadingOrderGroup(child, context);
+      groups.push(group);
+      sequence.push(group);
+    }
   }
-  return { element_id: element.getAttribute("ID"), ordered: localName(element) === "OrderedGroup", refs, groups, source_ref: sourceRef(element, context) };
+  return { element_id: element.getAttribute("ID"), ordered: localName(element) === "OrderedGroup", refs, groups, sequence, source_ref: sourceRef(element, context) };
 }
 
 function parseReadingOrder(element: XmlElement, context: ParseContext): ReadingOrderGroupDTO | null {
@@ -432,11 +450,12 @@ export function parseAltoString(xml: string): PageDocumentDTO {
   const root = parseXml(xml);
   if (localName(root).toLowerCase() !== "alto") throw new AltoParseError(`Expected ALTO root element, found ${localName(root)}.`);
   const namespace = root.namespaceURI;
-  const namespaceMatch = namespace?.match(/\/alto\/ns-v([234])#?$/);
-  if (!namespaceMatch) throw new AltoParseError(`Unsupported ALTO namespace ${JSON.stringify(namespace)}.`);
+  const family = altoNamespace(namespace);
+  if (!family) throw new AltoParseError(`Unsupported ALTO namespace ${JSON.stringify(namespace)}.`);
 
   const context: ParseContext = { paths: buildPaths(root), notices: [], allIds: new Set(), references: [] };
   collectIdsAndRefs(root, context);
+  if (!family.official) notice(context, "alto.nonstandard_namespace", namespace ? `ALTO namespace ${JSON.stringify(namespace)} is not an official one; the content is read as standard ALTO` : "ALTO root declares no namespace; the content is read as standard ALTO", root);
   const description = firstChild(root, "Description");
   const unit = measurementUnit(description);
   const unitElement = description ? firstChild(description, "MeasurementUnit") : null;
@@ -459,7 +478,7 @@ export function parseAltoString(xml: string): PageDocumentDTO {
 
   return {
     source_format: "alto",
-    source_version: root.getAttribute("SCHEMAVERSION") ?? namespaceMatch[1],
+    source_version: root.getAttribute("SCHEMAVERSION") ?? family.major,
     namespace,
     pages,
     metadata,

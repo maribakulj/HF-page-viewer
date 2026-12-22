@@ -62,8 +62,3 @@ export function searchDocumentWords(document: PageDocumentDTO, query: string): W
   });
   return matches;
 }
-
-export function wrapSearchIndex(index: number, matchCount: number): number {
-  if (matchCount <= 0) return 0;
-  return ((index % matchCount) + matchCount) % matchCount;
-}

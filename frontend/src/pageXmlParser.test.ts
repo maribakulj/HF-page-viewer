@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseDocumentString } from "./documentParser";
+import { flattenReadingOrderRefs } from "./pageModel";
 import { parsePageXmlString } from "./pageXmlParser";
 
 const PAGE_2019 = `<?xml version="1.0"?>
@@ -52,5 +53,22 @@ describe("PAGE XML browser parser", () => {
 
   it("rejects entity declarations", () => {
     expect(() => parseDocumentString(`<!DOCTYPE PcGts [<!ENTITY x SYSTEM "file:///etc/passwd">]>${PAGE_2019}`)).toThrow(/DTD|entity/i);
+  });
+
+  it("interleaves nested groups and references by index", () => {
+    const order = `<ReadingOrder><OrderedGroup id="ro">
+      <RegionRefIndexed regionRef="d" index="10"/><RegionRefIndexed regionRef="a" index="0"/>
+      <OrderedGroupIndexed id="g" index="2"><RegionRefIndexed regionRef="c" index="1"/><RegionRefIndexed regionRef="b" index="0"/></OrderedGroupIndexed>
+    </OrderedGroup></ReadingOrder>`;
+    const document = parsePageXmlString(PAGE_2019.replace(/<ReadingOrder>.*<\/ReadingOrder>/, order));
+    expect(flattenReadingOrderRefs(document.pages[0].reading_order)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("takes the lowest TextEquiv index as the main text, with its confidence", () => {
+    const equivs = `<TextEquiv conf="0.1"><Unicode>none</Unicode></TextEquiv><TextEquiv index="1" conf="0.4"><Unicode>Bonjoor</Unicode></TextEquiv><TextEquiv index="0" conf="0.95"><Unicode>Bonjour</Unicode></TextEquiv>`;
+    const word = parsePageXmlString(PAGE_2019.replace(`<TextEquiv conf="0.95"><Unicode>Bonjour</Unicode></TextEquiv>`, equivs)).pages[0].regions[0].lines[0].words[0];
+    expect(word.text_alternatives.map((entry) => entry.text)).toEqual(["Bonjour", "Bonjoor", "none"]);
+    expect(word.text_alternatives[0].kind).toBe("primary");
+    expect(word.confidence).toBe(0.95);
   });
 });

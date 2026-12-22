@@ -11,7 +11,7 @@ export function WordSearch({
   query: string;
   disabled: boolean;
   matchCount: number;
-  activeIndex: number;
+  activeIndex: number | null;
   activePageIndex: number | null;
   onQueryChange: (value: string) => void;
   onPrevious: () => void;
@@ -52,7 +52,7 @@ export function WordSearch({
           {!hasQuery
             ? "Search ALTO/PAGE words"
             : hasMatches
-              ? `${activeIndex + 1} of ${matchCount}${activePageIndex == null ? "" : ` · page ${activePageIndex + 1}`}`
+              ? activeIndex == null ? `${matchCount} match${matchCount === 1 ? "" : "es"}` : `${activeIndex + 1} of ${matchCount}${activePageIndex == null ? "" : ` · page ${activePageIndex + 1}`}`
               : "No matches"}
         </span>
         <div className="word-search-nav" aria-label="Search result navigation">

@@ -1,6 +1,6 @@
 import { DOMParser, onErrorStopParsing } from "@xmldom/xmldom";
 
-import { parseAltoString } from "./altoParser";
+import { altoNamespace, parseAltoString } from "./altoParser";
 import { parsePageXmlString } from "./pageXmlParser";
 import type { PageDocumentDTO } from "./types";
 
@@ -24,7 +24,7 @@ function sniff(xml: string): { root: string; namespace: string | null } {
 
 export function parseDocumentString(xml: string): PageDocumentDTO {
   const detected = sniff(xml);
-  if (detected.root.toLowerCase() === "alto" && /\/alto\/ns-v[234]#?$/i.test(detected.namespace ?? "")) {
+  if (detected.root.toLowerCase() === "alto" && altoNamespace(detected.namespace)) {
     return parseAltoString(xml);
   }
   if (detected.root === "PcGts" && /\/PAGE\/gts\/pagecontent\/\d{4}-\d{2}-\d{2}\/?$/i.test(detected.namespace ?? "")) {

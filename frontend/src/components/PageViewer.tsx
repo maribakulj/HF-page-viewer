@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import OpenSeadragon from "openseadragon";
 
+import { drawSheet, sheetItems } from "../blankSheet";
+import type { PageBackground } from "../blankSheet";
+import { drawMarks } from "../pageMarks";
+import type { PageMark } from "../pageMarks";
 import { flattenReadingOrderRefs, geometryCenter } from "../pageModel";
 import type { AlignmentStatus } from "../pageModel";
 import {
@@ -11,9 +15,10 @@ import {
   shouldRenderNode,
 } from "../renderPolicy";
 import type { RenderLod, RenderWindow } from "../renderPolicy";
-import type { ImageInfo, LayerState, OverlayNode, PageDTO } from "../types";
+import type { GeometryDTO, ImageInfo, LayerState, OverlayNode, PageDTO } from "../types";
 import { useOverlayInspection } from "../useOverlayInspection";
 import "../inspection.css";
+import "../blankSheet.css";
 import { focusImageRectForNode } from "../viewerFocus";
 import {
   viewerOpenFailureCode,
@@ -40,6 +45,11 @@ type ViewerLoadDiagnostic = {
   message: string;
   source: string | null;
 };
+
+/** A new object asks the viewer to move once, even to the element it already shows. */
+export type FocusRequest = { key: string | null; area?: GeometryDTO };
+
+const NO_MARKS: PageMark[] = [];
 
 const DEFAULT_RENDER_VIEW: RenderViewState = {
   lod: "overview",
@@ -167,8 +177,10 @@ export function PageViewer({
   selectedKey,
   highlightedKeys,
   searchActiveKey = null,
-  focusKey,
+  focus,
   alignment,
+  background = "scan",
+  marks = NO_MARKS,
   interactiveBudget = INTERACTIVE_SVG_BUDGET,
   renderPolicy = "adaptive",
   onViewerOpen,
@@ -181,8 +193,10 @@ export function PageViewer({
   selectedKey: string | null;
   highlightedKeys: ReadonlySet<string>;
   searchActiveKey?: string | null;
-  focusKey: string | null;
+  focus: FocusRequest | null;
   alignment: AlignmentStatus;
+  background?: PageBackground;
+  marks?: PageMark[];
   interactiveBudget?: number;
   renderPolicy?: "adaptive" | "all";
   onViewerOpen?: () => void;
@@ -190,9 +204,14 @@ export function PageViewer({
 }) {
   const osdElementRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<SVGSVGElement | null>(null);
+  const sheetCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const marksCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawCanvasesRef = useRef<(viewer: OpenSeadragon.Viewer) => void>(() => undefined);
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
   const syncOverlayRef = useRef<() => void>(() => undefined);
   const focusTargetRef = useRef<() => void>(() => undefined);
+  const focusPendingRef = useRef(false);
+  const focusKey = focus?.key ?? null;
   const updateRenderViewRef = useRef<() => void>(() => undefined);
   const pageRef = useRef<PageDTO | null>(page);
   const alignmentRef = useRef(alignment);
@@ -213,7 +232,7 @@ export function PageViewer({
       element,
       tileSources: viewerTileSource(image),
       showNavigationControl: false,
-      showNavigator: true,
+      showNavigator: viewerSourceKind(image) !== "sheet",
       animationTime: 0.35,
       blendTime: 0.05,
       maxZoomPixelRatio: 8,
@@ -235,6 +254,7 @@ export function PageViewer({
       overlay.style.top = `${topLeft.y}px`;
       overlay.style.width = `${bottomRight.x - topLeft.x}px`;
       overlay.style.height = `${bottomRight.y - topLeft.y}px`;
+      drawCanvasesRef.current(viewer);
     };
     syncOverlayRef.current = syncOverlay;
 
@@ -322,7 +342,7 @@ export function PageViewer({
       viewerRef.current = null;
       viewer.destroy();
     };
-  }, [image.height, image.tile_source_url, image.url, image.width]);
+  }, [image.height, image.source_kind, image.tile_source_url, image.url, image.width]);
 
   useEffect(() => {
     if (!page || !alignment.canRender) return;
@@ -333,13 +353,14 @@ export function PageViewer({
     return () => cancelAnimationFrame(frame);
   }, [alignment.canRender, page]);
 
-  const focusNode = useCallback((key: string | null): void => {
-    if (!key || !page || !alignment.canRender) return;
+  /** Returns false while the viewer is not ready to move. */
+  const focusNode = useCallback((key: string | null, area?: GeometryDTO): boolean => {
     const viewer = viewerRef.current;
     const item = viewer?.world.getItemAt(0);
-    const node = nodes.find((candidate) => candidate.key === key) ?? null;
+    if (!page || !alignment.canRender || !viewer || !item) return false;
+    const node = area ? { geometry: area } : nodes.find((candidate) => candidate.key === key) ?? null;
     const imageRect = focusImageRectForNode(node, page, image.width, image.height);
-    if (!viewer || !item || !imageRect) return;
+    if (!imageRect) return true;
 
     const viewportBounds = item.imageToViewportRectangle(
       imageRect.x,
@@ -348,13 +369,17 @@ export function PageViewer({
       imageRect.height,
     );
     viewer.viewport.fitBoundsWithConstraints(viewportBounds, false);
+    return true;
   }, [alignment.canRender, image.height, image.width, nodes, page]);
 
+  useEffect(() => { focusPendingRef.current = focus !== null; }, [focus]);
   useEffect(() => {
-    focusTargetRef.current = () => focusNode(focusKey);
-    const frame = requestAnimationFrame(() => focusNode(focusKey));
+    const applyFocus = () => { if (focusNode(focusKey, focus?.area)) focusPendingRef.current = false; };
+    focusTargetRef.current = applyFocus;
+    // Edits also rebuild the nodes: move only for a request that has not been served yet.
+    const frame = requestAnimationFrame(() => { if (focusPendingRef.current) applyFocus(); });
     return () => cancelAnimationFrame(frame);
-  }, [focusKey, focusNode]);
+  }, [focus, focusKey, focusNode]);
 
   const safeInteractiveBudget = Math.max(1, Math.floor(interactiveBudget));
   const effectiveLod: RenderLod = renderPolicy === "all" ? "glyphs" : renderView.lod;
@@ -439,11 +464,48 @@ export function PageViewer({
 
   const hasWords = useMemo(() => nodes.some((node) => node.kind === "word"), [nodes]);
   const hasGlyphs = useMemo(() => nodes.some((node) => node.kind === "glyph"), [nodes]);
-  const wordsDeferred = renderPolicy === "adaptive" && layers.words && hasWords && renderView.lod === "overview";
+  const wordsDeferred = background === "scan" && renderPolicy === "adaptive" && layers.words && hasWords && renderView.lod === "overview";
   const glyphsDeferred = renderPolicy === "adaptive" && layers.glyphs && hasGlyphs && renderView.lod !== "glyphs";
 
   const viewWidth = page?.width && page.width > 0 ? page.width : image.width;
   const viewHeight = page?.height && page.height > 0 ? page.height : image.height;
+  const paperItems = useMemo(
+    () => background === "scan" ? [] : sheetItems(nodes, layers),
+    [background, layers, nodes],
+  );
+  const textWidths = useMemo(() => new Map<string, number>(), []);
+  useEffect(() => {
+    drawCanvasesRef.current = (viewer) => {
+      const item = viewer.world.getItemAt(0);
+      if (!item) return;
+      const pixelRatio = window.devicePixelRatio || 1;
+      const topLeft = item.imageToViewerElementCoordinates(new OpenSeadragon.Point(0, 0));
+      const bottomRight = item.imageToViewerElementCoordinates(new OpenSeadragon.Point(image.width, image.height));
+      const transform = {
+        left: topLeft.x,
+        top: topLeft.y,
+        scaleX: (bottomRight.x - topLeft.x) / viewWidth,
+        scaleY: (bottomRight.y - topLeft.y) / viewHeight,
+      };
+      const surface = (canvas: HTMLCanvasElement | null) => {
+        const context = canvas?.getContext("2d");
+        if (!canvas || !context) return null;
+        const viewportWidth = canvas.clientWidth;
+        const viewportHeight = canvas.clientHeight;
+        const deviceWidth = Math.round(viewportWidth * pixelRatio);
+        const deviceHeight = Math.round(viewportHeight * pixelRatio);
+        if (canvas.width !== deviceWidth) canvas.width = deviceWidth;
+        if (canvas.height !== deviceHeight) canvas.height = deviceHeight;
+        return { context, viewportWidth, viewportHeight, pixelRatio, transform };
+      };
+      const paper = background === "scan" ? null : surface(sheetCanvasRef.current);
+      if (paper && background !== "scan") drawSheet({ ...paper, background, items: paperItems, pageWidth: viewWidth, pageHeight: viewHeight, textWidths });
+      const overlay = surface(marksCanvasRef.current);
+      if (overlay) drawMarks({ ...overlay, marks });
+    };
+    if (viewerRef.current) drawCanvasesRef.current(viewerRef.current);
+  }, [alignment.canRender, background, image.height, image.width, marks, paperItems, textWidths, viewHeight, viewWidth]);
+
   const inspection = useOverlayInspection({
     viewerRef,
     overlayRef,
@@ -467,8 +529,12 @@ export function PageViewer({
       className={`viewer-frame${inspectMode ? " is-inspecting" : ""}`}
       aria-label="Page image and OCR layout viewer"
       data-viewer-source-kind={viewerSourceKind(image)}
+      data-page-background={background}
     >
       <div ref={osdElementRef} className="osd-canvas" />
+      {page && alignment.canRender && background !== "scan" && (
+        <canvas ref={sheetCanvasRef} className="sheet-canvas" data-sheet-items={paperItems.length} aria-hidden="true" />
+      )}
       {page && alignment.canRender && (
         <svg
           ref={overlayRef}
@@ -535,6 +601,10 @@ export function PageViewer({
             );
           })}
         </svg>
+      )}
+
+      {page && alignment.canRender && marks.length > 0 && (
+        <canvas ref={marksCanvasRef} className="marks-canvas" data-marks={marks.length} aria-hidden="true" />
       )}
 
       <div className="viewer-controls" aria-label="Viewer controls">
